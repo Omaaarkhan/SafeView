@@ -1,0 +1,104 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  minio:
+    image: minio/minio:latest
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 minioadmin minioadmin; do
+        sleep 1;
+      done;
+      mc mb --ignore-existing local/safeview
+      "
+
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    depends_on:
+      - redis
+      - minio
+      - minio-init
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      R2_ENDPOINT: http://minio:9000
+      R2_ACCESS_KEY_ID: minioadmin
+      R2_SECRET_ACCESS_KEY: minioadmin
+      R2_BUCKET: safeview
+      WORKER_KICK_TOKEN: local-dev-worker-token
+      JOB_QUEUE_KEY: "safeview:queue:jobs"
+      JOB_DELAYED_QUEUE_KEY: "safeview:queue:delayed"
+      JOB_DEAD_QUEUE_KEY: "safeview:queue:dead"
+      JOB_KEY_PREFIX: "safeview:job:"
+      JOB_INDEX_KEY: "safeview:jobs:all"
+      JOB_PROCESSING_INDEX_KEY: "safeview:jobs:processing"
+      JOB_IDEMPOTENCY_KEY_PREFIX: "safeview:idem:"
+      JOB_LOCK_PREFIX: "safeview:lock:job:"
+      METRICS_HASH_KEY: "safeview:metrics:counters"
+      DETECTOR_CONFIG_KEY: "safeview:config:detector:v1"
+      STORAGE_CLEANUP_QUEUE_KEY: "safeview:cleanup:storage"
+      MAX_JOB_RETRIES: 2
+      RETRY_DELAY_SECONDS_BASE: 30
+      STUCK_JOB_MINUTES: 45
+    ports:
+      - "8000:8000"
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    depends_on:
+      - redis
+      - minio
+      - worker
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      R2_ENDPOINT: http://localhost:9000
+      R2_ACCESS_KEY_ID: minioadmin
+      R2_SECRET_ACCESS_KEY: minioadmin
+      R2_BUCKET: safeview
+      WORKER_KICK_URL: http://worker:8000/worker/kick
+      WORKER_CLEANUP_URL: http://worker:8000/worker/cleanup
+      WORKER_KICK_TOKEN: local-dev-worker-token
+      SESSION_SIGNING_SECRET: local-dev-session-secret
+      METRICS_ADMIN_TOKEN: local-admin-token
+      UPLOAD_URL_TTL_SECONDS: 900
+      DOWNLOAD_URL_TTL_SECONDS: 600
+      JOB_TTL_SECONDS: 86400
+      JOB_QUEUE_KEY: "safeview:queue:jobs"
+      JOB_DELAYED_QUEUE_KEY: "safeview:queue:delayed"
+      JOB_DEAD_QUEUE_KEY: "safeview:queue:dead"
+      JOB_KEY_PREFIX: "safeview:job:"
+      JOB_INDEX_KEY: "safeview:jobs:all"
+      JOB_PROCESSING_INDEX_KEY: "safeview:jobs:processing"
+      JOB_IDEMPOTENCY_KEY_PREFIX: "safeview:idem:"
+      JOB_LOCK_PREFIX: "safeview:lock:job:"
+      FEEDBACK_KEY_PREFIX: "safeview:feedback:"
+      DETECTOR_CONFIG_KEY: "safeview:config:detector:v1"
+      METRICS_HASH_KEY: "safeview:metrics:counters"
+      STORAGE_CLEANUP_QUEUE_KEY: "safeview:cleanup:storage"
+      RATE_LIMIT_WINDOW_SECONDS: 60
+      RATE_LIMIT_MAX_UPLOAD_INIT: 10
+      RATE_LIMIT_MAX_CREATE_JOB: 5
+      RATE_LIMIT_MAX_POLL: 120
+      MAX_JOB_RETRIES: 2
+      RETRY_DELAY_SECONDS_BASE: 30
+      STUCK_JOB_MINUTES: 45
+    ports:
+      - "3000:3000"

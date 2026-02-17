@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: safeview-worker
+    env: docker
+    dockerfilePath: ./worker/Dockerfile
+    autoDeploy: false
+    healthCheckPath: /worker/health
+    envVars:
+      - key: REDIS_URL
+        sync: false
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        value: safeview
+      - key: WORKER_KICK_TOKEN
+        sync: false
+      - key: JOB_QUEUE_KEY
+        value: safeview:queue:jobs
+      - key: JOB_DELAYED_QUEUE_KEY
+        value: safeview:queue:delayed
+      - key: JOB_DEAD_QUEUE_KEY
+        value: safeview:queue:dead
+      - key: JOB_KEY_PREFIX
+        value: safeview:job:
+      - key: JOB_INDEX_KEY
+        value: safeview:jobs:all
+      - key: JOB_PROCESSING_INDEX_KEY
+        value: safeview:jobs:processing
+      - key: JOB_IDEMPOTENCY_KEY_PREFIX
+        value: safeview:idem:
+      - key: JOB_LOCK_PREFIX
+        value: safeview:lock:job:
+      - key: METRICS_HASH_KEY
+        value: safeview:metrics:counters
+      - key: DETECTOR_CONFIG_KEY
+        value: safeview:config:detector:v1
+      - key: STORAGE_CLEANUP_QUEUE_KEY
+        value: safeview:cleanup:storage

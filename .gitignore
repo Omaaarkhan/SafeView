@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+
+# Node
+**/node_modules
+**/.next
+
+# Python
+**/__pycache__
+**/*.pyc
+.venv
+
+# Environment files
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Local artifacts
+artifacts/input/*
+artifacts/output/*
+artifacts/reports/*
+artifacts/graphs/*
+artifacts/jobs/*
+artifacts/eval/*
+
+# Keep directories
+!artifacts/input/.gitkeep
+!artifacts/output/.gitkeep
+!artifacts/reports/.gitkeep
+!artifacts/graphs/.gitkeep
+!artifacts/jobs/.gitkeep
+!artifacts/eval/.gitkeep
