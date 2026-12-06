@@ -1,33 +1,21 @@
-# macOS
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Rust build outputs
+/target/
+crates/*/target/
+
+# Web & extension build outputs
+packages/*/dist/
+apps/studio/dist/
+apps/extension/dist/
+coverage/
+
+# OS & editor
 .DS_Store
-
-# Node
-**/node_modules
-**/.next
-
-# Python
-**/__pycache__
-**/*.pyc
-.venv
-
-# Environment files
+.vercel
+*.log
 .env
 .env.*
-**/.env
-**/.env.*
-
-# Local artifacts
-artifacts/input/*
-artifacts/output/*
-artifacts/reports/*
-artifacts/graphs/*
-artifacts/jobs/*
-artifacts/eval/*
-
-# Keep directories
-!artifacts/input/.gitkeep
-!artifacts/output/.gitkeep
-!artifacts/reports/.gitkeep
-!artifacts/graphs/.gitkeep
-!artifacts/jobs/.gitkeep
-!artifacts/eval/.gitkeep
+!.env.example

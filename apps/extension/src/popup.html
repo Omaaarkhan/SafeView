@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>SafeView</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header class="heading">
+    <img src="icons/48.png" width="32" height="32" alt="">
+    <h1>SafeView</h1>
+    <label class="switch global-switch">
+      <span id="power-label">On</span>
+      <input id="enabled" type="checkbox" role="switch" aria-label="Enable SafeView" disabled>
+      <span class="switch-track" aria-hidden="true"></span>
+    </label>
+  </header>
+  <main>
+    <label class="switch site-switch">
+      <span id="site-label">Pause on this site</span>
+      <input id="site-paused" type="checkbox" role="switch" disabled>
+      <span class="switch-track" aria-hidden="true"></span>
+    </label>
+
+    <section class="status-card" id="status-card" aria-label="Live status">
+      <div class="status-line" role="status"><span class="status-dot" aria-hidden="true"></span><strong id="status">Connecting to tab…</strong></div>
+      <div id="audio" class="secondary">Audio sync unavailable</div>
+      <div class="risk">
+        <div class="risk-label"><span>Recent risk</span><span><strong id="damped">0</strong> damped</span></div>
+        <svg viewBox="0 0 260 32" preserveAspectRatio="none" role="img" aria-label="Recent video risk" id="risk-chart">
+          <path class="grid" d="M0 4H260 M0 16H260 M0 28H260"></path>
+          <path id="risk-area"></path>
+          <polyline id="risk-line" points=""></polyline>
+        </svg>
+      </div>
+      <p id="detail" class="detail" hidden></p>
+    </section>
+
+    <form id="settings">
+      <fieldset>
+        <legend>Mitigation mode</legend>
+        <div class="segmented">
+          <label><input type="radio" name="mode" value="smart-damp" checked><span>Smart Damp</span></label>
+          <label><input type="radio" name="mode" value="soft-dim"><span>Soft Dim</span></label>
+          <label><input type="radio" name="mode" value="blackout"><span>Blackout</span></label>
+        </div>
+      </fieldset>
+      <label class="setting-row" for="preset">
+        <span>Sensitivity</span>
+        <select id="preset" name="preset">
+          <option value="standard">Standard (BT.1702)</option>
+          <option value="strict">Strict</option>
+        </select>
+      </label>
+      <div class="lookahead">
+        <div class="setting-row"><label for="lookahead">Lookahead</label><output id="lookahead-value" for="lookahead">400 ms</output></div>
+        <input id="lookahead" name="lookahead" type="range" min="250" max="600" step="1" value="400">
+        <div class="range-labels" aria-hidden="true"><span>250 ms</span><span>600 ms</span></div>
+      </div>
+      <label class="switch setting-row">
+        <span>Show in-player alerts</span>
+        <input id="show-badge" type="checkbox" role="switch" checked>
+        <span class="switch-track" aria-hidden="true"></span>
+      </label>
+    </form>
+    <p id="notice" role="alert" hidden></p>
+  </main>
+  <footer>Runs 100% locally in WebAssembly. Not a medical device.</footer>
+</body>
+</html>

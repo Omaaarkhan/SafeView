@@ -1,0 +1,20 @@
+{
+  "name": "@safeview/extension",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@safeview/web-engine": "2.0.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.320",
+    "esbuild": "^0.25.5",
+    "jsdom": "^26.1.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.0.0"
+  }
+}

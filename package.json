@@ -1,0 +1,21 @@
+{
+  "name": "safeview",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:wasm": "./scripts/build-wasm.sh",
+    "build:engine": "npm -w @safeview/web-engine run build",
+    "build:studio": "npm -w @safeview/studio run build",
+    "build:extension": "npm -w @safeview/extension run build",
+    "build": "npm run build:wasm && npm run build:engine && npm run build:studio && npm run build:extension",
+    "dev:studio": "npm -w @safeview/studio run dev",
+    "test:rust": "cargo test",
+    "test:web": "npm -w @safeview/web-engine run test && npm -w @safeview/studio run test && npm -w @safeview/extension run test",
+    "test": "npm run test:rust && npm run test:web"
+  }
+}
