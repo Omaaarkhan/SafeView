@@ -3,7 +3,7 @@ import { SYNTHETIC_SCENARIOS, type SyntheticScenarioId } from '@safeview/web-eng
 export interface StudioScenario {
   id: SyntheticScenarioId;
   label: string;
-  /** Short technical tag shown under the pill. */
+  /** Short technical tag used for tooltips & secondary metadata. */
   tag: string;
   /** Expected verdict at 1× (from the engine's scenario table). */
   expect: 'hazard' | 'clean' | 'rate-dependent';
@@ -14,45 +14,45 @@ export interface StudioScenario {
 export const STUDIO_SCENARIOS: readonly StudioScenario[] = [
   {
     id: 'strobe-8hz',
-    label: '8 Hz White Strobe',
-    tag: 'Full-frame · luminance',
+    label: '8 Hz Strobe',
+    tag: 'Full-frame luminance',
     expect: 'hazard',
-    note: 'Black/white bursts at 8 flashes/s: well past the 3 flashes/s limit. Smart Damp slew-limits each pixel so the scene stays visible without flashing.',
+    note: '8 flashes/s black/white bursts—past the 3/s limit. Smart Damp slew-limits luminance so the scene stays visible without flashing.',
   },
   {
     id: 'red-8hz',
-    label: '8 Hz Isoluminant Red/Cyan',
+    label: 'Red / Cyan 8 Hz',
     tag: 'Saturated red',
     expect: 'hazard',
-    note: 'Red/cyan alternation with almost no luminance change. Luminance-only detectors miss it; the red-flash rule catches it and desaturates toward linear Y.',
+    note: 'Isoluminant red/cyan alternation with almost no brightness swing. Caught by the CIE UCS saturated-red rule and desaturated smoothly.',
   },
   {
     id: 'sine-10hz',
-    label: '10 Hz Smooth Sine Ramp',
-    tag: 'No hard edges',
+    label: '10 Hz Sine',
+    tag: 'Smooth ramp',
     expect: 'hazard',
-    note: 'Smooth 10 Hz sinusoidal modulation. There is no frame-to-frame step, but each swing crosses the threshold, so it still counts.',
+    note: 'Smooth 10 Hz sinusoidal wave with no hard frame cuts—each peak-to-trough swing still crosses the flash threshold.',
   },
   {
     id: 'localized-30',
-    label: '30% Localized Quadrant',
-    tag: '30.1% of frame',
+    label: '30% Quadrant',
+    tag: 'Localized strobe',
     expect: 'hazard',
-    note: 'An 8 Hz strobe confined to the top-left 26×15 tiles. It exceeds the 25% area rule, so the guard engages. Turn on the heatmap to see where.',
+    note: '8 Hz strobe confined to the top-left 30% quadrant, exceeding the 25% area rule. Toggle Heatmap to inspect active tiles.',
   },
   {
     id: 'pan-clean',
-    label: 'Fast Checkerboard Pan (Clean)',
-    tag: 'Motion, not flashing',
+    label: 'Checkerboard Pan',
+    tag: 'Clean control',
     expect: 'clean',
-    note: 'A high-contrast checkerboard panning at speed. Local transitions are incoherent, so the guard must never trigger. This is the false-positive control.',
+    note: 'High-contrast camera pan. Local polarity changes cancel out, so SafeView stays silent—false-positive control.',
   },
   {
     id: 'slow-pulse',
-    label: '2.2 Hz Slow Pulse',
+    label: '2.2 Hz Pulse',
     tag: 'Rate-dependent',
     expect: 'rate-dependent',
-    note: 'A full-frame 2.2 Hz pulse is safe at 1×. Switch to 2× and it becomes 4.4 flashes/s of wall-clock time, so it is caught and damped.',
+    note: 'Safe at 1× (2.2 flashes/s). Switch playback speed to 2× (4.4 flashes/s wall-clock) to watch the guard engage.',
   },
 ];
 

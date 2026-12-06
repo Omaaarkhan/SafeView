@@ -1,4 +1,4 @@
-import { Activity, Moon, ScanLine, Sun } from 'lucide-react';
+import { Activity, ArrowUpRight, Moon, ScanLine, Sun } from 'lucide-react';
 import { useState, type KeyboardEvent } from 'react';
 import { Auditor } from './audit/Auditor';
 import { Methodology } from './components/Methodology';
@@ -7,9 +7,11 @@ import { LiveGuard } from './live/LiveGuard';
 
 type Tab = 'live' | 'audit';
 
-const TABS: ReadonlyArray<{ id: Tab; label: string; sub: string; icon: typeof Activity }> = [
-  { id: 'live', label: 'Live Guard', sub: 'Split-screen, real time', icon: Activity },
-  { id: 'audit', label: 'File Auditor', sub: 'Offline, local files', icon: ScanLine },
+const REPO_URL = 'https://github.com/Omaaarkhan/SafeView';
+
+const TABS: ReadonlyArray<{ id: Tab; label: string; icon: typeof Activity }> = [
+  { id: 'live', label: 'Live Guard', icon: Activity },
+  { id: 'audit', label: 'File Auditor', icon: ScanLine },
 ];
 
 export function App() {
@@ -33,13 +35,11 @@ export function App() {
             <rect width="32" height="32" rx="8" />
             <path d="M6 20h4l3-8 4 12 3-8h6" />
           </svg>
-          <div className="brand__text">
-            <span className="brand__name">SafeView Studio</span>
-            <span className="brand__sub">Photosensitivity guard · v2</span>
-          </div>
+          <span className="brand__name">SafeView Studio</span>
         </div>
+
         <div className="tabs" role="tablist" aria-label="Workspaces" onKeyDown={onTabKey}>
-          {TABS.map(({ id, label, sub, icon: Icon }) => (
+          {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               id={`tab-${id}`}
@@ -51,16 +51,21 @@ export function App() {
               tabIndex={tab === id ? 0 : -1}
               onClick={() => setTab(id)}
             >
-              <Icon size={15} strokeWidth={1.9} aria-hidden="true" />
+              <Icon size={14} strokeWidth={2} aria-hidden="true" />
               <span className="tab__label">{label}</span>
-              <span className="tab__sub">{sub}</span>
             </button>
           ))}
         </div>
+
         <div className="topbar__end">
-          <span className="engine-tag mono" title="Analysis runs in safeview-core.wasm">
-            WASM · 48×27
-          </span>
+          <a
+            className="btn btn--ghost btn--sm topbar__link"
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub <ArrowUpRight size={13} aria-hidden="true" />
+          </a>
           <button
             type="button"
             className="btn btn--icon btn--ghost"
@@ -84,8 +89,7 @@ export function App() {
 
       <footer className="footer">
         <span>
-          Open-source analysis &amp; mitigation. Not a certified medical device. References: ITU-R BT.1702-3 · WCAG
-          2.2 SC 2.3.1.
+          Local-first open-source tool · Not a certified medical device · ITU-R BT.1702-3 &amp; WCAG 2.3.1
         </span>
         <span className="mono">MIT</span>
       </footer>

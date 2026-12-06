@@ -62,20 +62,15 @@ export function Timeline({
     let bottom = '';
     let mean = '';
     let rate = '';
-    let started = false;
     for (let i = 0; i < n; i += 1) {
       const b = bins[i];
-      if (!b.filled) {
-        if (started) break; // unscanned tail
-        continue;
-      }
+      if (!b.filled) continue; // sparse bins on short clips or VFR gaps
       const cx = (i + 0.5) * bw;
       top += `${top ? 'L' : 'M'}${cx.toFixed(1)} ${(LUMA_H - b.lumaMax * LUMA_H).toFixed(1)}`;
       bottom = `L${cx.toFixed(1)} ${(LUMA_H - b.lumaMin * LUMA_H).toFixed(1)}${bottom}`;
       mean += `${mean ? 'L' : 'M'}${cx.toFixed(1)} ${(LUMA_H - b.lumaMean * LUMA_H).toFixed(1)}`;
       const ry = RATE_Y + RATE_H - (Math.min(b.rateMax, rateMax) / rateMax) * RATE_H;
       rate += `${rate ? 'L' : 'M'}${(i * bw).toFixed(1)} ${ry.toFixed(1)}L${((i + 1) * bw).toFixed(1)} ${ry.toFixed(1)}`;
-      started = true;
     }
     if (top) band = `${top}${bottom}Z`;
     return { band, mean, rate };

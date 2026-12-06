@@ -79,12 +79,12 @@ describe('scenario catalogue', () => {
   it('covers all six engine scenarios with studio labels', () => {
     expect(STUDIO_SCENARIOS.map((s) => s.id).sort()).toEqual([...SYNTHETIC_SCENARIO_IDS].sort());
     expect(STUDIO_SCENARIOS.map((s) => s.label)).toEqual([
-      '8 Hz White Strobe',
-      '8 Hz Isoluminant Red/Cyan',
-      '10 Hz Smooth Sine Ramp',
-      '30% Localized Quadrant',
-      'Fast Checkerboard Pan (Clean)',
-      '2.2 Hz Slow Pulse',
+      '8 Hz Strobe',
+      'Red / Cyan 8 Hz',
+      '10 Hz Sine',
+      '30% Quadrant',
+      'Checkerboard Pan',
+      '2.2 Hz Pulse',
     ]);
     expect(studioScenario('pan-clean').expect).toBe('clean');
   });

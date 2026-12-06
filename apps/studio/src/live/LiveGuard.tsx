@@ -6,7 +6,9 @@ import {
   Pause,
   Play,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   SquareSplitHorizontal,
   TriangleAlert,
   Volume2,
@@ -15,7 +17,6 @@ import {
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { SYNTHETIC_SCENARIOS, type MitigationMode, type Preset } from '@safeview/web-engine';
 import { Chip, Control, Segmented, Switch } from '../components/Segmented';
-import { prefersReducedMotion } from '../components/useTheme';
 import { createCore } from '../lib/core';
 import {
   LOOKAHEAD_MAX,
@@ -35,6 +36,7 @@ import { TelemetryStrip } from './TelemetryStrip';
 
 type ViewMode = 'side' | 'wipe';
 type EngineState = 'loading' | 'ready' | 'error';
+type FlashWarning = { kind: 'demo' } | { kind: 'reveal' } | null;
 
 const SNAPSHOT_MS = 100;
 
@@ -48,12 +50,16 @@ export function LiveGuard({ active }: LiveGuardProps) {
   const outCanvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<LiveEngine | null>(null);
+  const modalPrimaryRef = useRef<HTMLButtonElement>(null);
+
+  // Always start paused so flashing scenarios never autoplay without explicit consent.
   const [settings, setSettings] = useState<LiveSettings>(() => ({
     ...DEFAULT_LIVE_SETTINGS,
-    playing: !prefersReducedMotion(),
+    playing: false,
   }));
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
   const [engineState, setEngineState] = useState<EngineState>('loading');
   const [forceCanvas2D, setForceCanvas2D] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +67,10 @@ export function LiveGuard({ active }: LiveGuardProps) {
   const [view, setView] = useState<ViewMode>('side');
   const [wipe, setWipe] = useState(0.5);
   const [revealed, setRevealed] = useState(false);
+  const [acknowledgedDemo, setAcknowledgedDemo] = useState(false);
+  const [acknowledgedRaw, setAcknowledgedRaw] = useState(false);
+  const [warning, setWarning] = useState<FlashWarning>(null);
+  const [tuningOpen, setTuningOpen] = useState(false);
   const [audioOn, setAudioOn] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
 
@@ -109,6 +119,7 @@ export function LiveGuard({ active }: LiveGuardProps) {
 
   // Loop runs only while the workspace is visible.
   useEffect(() => {
+    if (!active) setWarning(null);
     const engine = engineRef.current;
     if (!engine || engineState !== 'ready') return;
     if (active) engine.start();
@@ -126,11 +137,70 @@ export function LiveGuard({ active }: LiveGuardProps) {
     return () => window.clearInterval(id);
   }, [engineState, active]);
 
+  // Focus & Escape handling for the flashing-lights warning modal.
+  useEffect(() => {
+    if (!warning) return;
+    modalPrimaryRef.current?.focus();
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setWarning(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [warning]);
+
   const update = useCallback((partial: Partial<LiveSettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
     engineRef.current?.update(partial);
     const engine = engineRef.current;
     if (engine) setSnapshot(engine.snapshot());
+  }, []);
+
+  const requestPlayToggle = useCallback(() => {
+    if (settingsRef.current.playing) {
+      update({ playing: false });
+      return;
+    }
+    if (!acknowledgedDemo) {
+      setWarning({ kind: 'demo' });
+      return;
+    }
+    update({ playing: true });
+  }, [acknowledgedDemo, update]);
+
+  const requestRevealToggle = useCallback(() => {
+    if (revealed) {
+      setRevealed(false);
+      return;
+    }
+    if (!acknowledgedRaw) {
+      setWarning({ kind: 'reveal' });
+      return;
+    }
+    setRevealed(true);
+  }, [revealed, acknowledgedRaw]);
+
+  const confirmDemoSafe = useCallback(() => {
+    setAcknowledgedDemo(true);
+    setRevealed(false);
+    setWarning(null);
+    update({ playing: true });
+  }, [update]);
+
+  const confirmDemoWithRaw = useCallback(() => {
+    setAcknowledgedDemo(true);
+    setAcknowledgedRaw(true);
+    setRevealed(true);
+    setWarning(null);
+    update({ playing: true });
+  }, [update]);
+
+  const confirmRevealRaw = useCallback(() => {
+    setAcknowledgedRaw(true);
+    setRevealed(true);
+    setWarning(null);
   }, []);
 
   const toggleAudio = useCallback(async (on: boolean) => {
@@ -184,6 +254,7 @@ export function LiveGuard({ active }: LiveGuardProps) {
   const guarded = snapshot?.guarded;
   const proofStatus = snapshot?.proofStatus ?? 'warming';
   const proofLive = proofStatus === 'live';
+  const idlePaused = !settings.playing && !proofLive && proofStatus !== 'unavailable';
   const guardedTone = proofLive
     ? levelTone(guarded?.hazardLevel ?? 0)
     : proofStatus === 'unavailable'
@@ -193,28 +264,29 @@ export function LiveGuard({ active }: LiveGuardProps) {
         : 'neutral';
   const guardedLabel = proofLive
     ? levelLabel(guarded?.hazardLevel ?? 0)
-    : proofStatus === 'unavailable'
-      ? 'UNAVAILABLE'
-      : proofStatus === 'stale'
-        ? 'STALE'
-        : 'WARMING';
+    : idlePaused
+      ? 'PAUSED'
+      : proofStatus === 'unavailable'
+        ? 'UNAVAILABLE'
+        : proofStatus === 'stale'
+          ? 'STALE'
+          : 'WARMING';
   const guardedSummary = proofLive
     ? formatReadout('Guarded', guarded?.rate ?? 0, guarded?.hazardLevel ?? 0)
-    : proofStatus === 'unavailable'
-      ? 'Guarded: measurement unavailable'
-      : proofStatus === 'stale'
-        ? 'Guarded: measurement stale'
-        : 'Guarded: warming up';
+    : idlePaused
+      ? 'Guarded: ready'
+      : proofStatus === 'unavailable'
+        ? 'Guarded: unavailable'
+        : proofStatus === 'stale'
+          ? 'Guarded: stale'
+          : 'Guarded: warming up';
   const wipeMode = view === 'wipe';
   const lookaheadNote = `+${settings.lookaheadMs} ms`;
+  const showStartOverlay = engineState === 'ready' && !settings.playing && !acknowledgedDemo && !outVeiled;
 
   return (
     <div className="live" data-testid="live-workspace">
-      <section className="scenarios" aria-label="Scenario">
-        <div className="section-head">
-          <h2 className="eyebrow">Synthetic scenario</h2>
-          <span className="section-head__aside">Generated in-browser · no uploads</span>
-        </div>
+      <div className="scenario-strip">
         <div className="scenario-pills" role="group" aria-label="Scenario picker">
           {STUDIO_SCENARIOS.map((s) => {
             const activeScenario = s.id === settings.scenario;
@@ -226,18 +298,40 @@ export function LiveGuard({ active }: LiveGuardProps) {
                 className="pill"
                 aria-pressed={activeScenario}
                 data-scenario={s.id}
+                title={s.tag}
                 onClick={() => update({ scenario: s.id })}
               >
+                <span className={`pill__dot pill__dot--${hazard ? 'hazard' : 'safe'}`} aria-hidden="true" />
                 <span className="pill__label">{s.label}</span>
-                <span className="pill__tag">
-                  <span className={`pill__dot pill__dot--${hazard ? 'hazard' : 'safe'}`} aria-hidden="true" />
-                  {s.tag}
-                </span>
               </button>
             );
           })}
         </div>
-      </section>
+        <div className="scenario-line" data-testid="scenario-note">
+          <p className="scenario-line__text">
+            <strong>{scenario.label}:</strong> {scenario.note}
+          </p>
+          <div className="scenario-line__end">
+            {scenario.id === 'slow-pulse' ? (
+              <Segmented<PlaybackSpeed>
+                label="Quick playback speed"
+                size="sm"
+                value={settings.speed}
+                options={[
+                  { value: 1, label: '1×' },
+                  { value: 2, label: '2×' },
+                ]}
+                onChange={(speed) => update({ speed })}
+              />
+            ) : null}
+            <Chip tone={hazardExpected ? 'hazard' : 'safe'}>
+              {scenario.expect === 'rate-dependent'
+                ? `Expected at ${settings.speed}×: ${hazardExpected ? 'hazard' : 'clean'}`
+                : `Expected: ${hazardExpected ? 'hazard' : 'clean'}`}
+            </Chip>
+          </div>
+        </div>
+      </div>
 
       <div className="stage-wrap">
         <div
@@ -252,21 +346,20 @@ export function LiveGuard({ active }: LiveGuardProps) {
           >
             <figcaption className="panel__bar">
               <span className="panel__title">Raw Source</span>
-              <span className="panel__meta">live analysis edge · shown time-aligned</span>
+              <span className="panel__meta">time-aligned input</span>
             </figcaption>
             <div className="panel__screen">
               <canvas ref={rawCanvasRef} className="panel__canvas" aria-label="Raw synthetic source" />
               {rawVeiled ? (
                 <div className="veil" data-testid="raw-veil">
                   <TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
-                  <p className="veil__title">Unmitigated flashing</p>
+                  <p className="veil__title">Raw flashing hidden</p>
                   <p className="veil__text">
-                    This panel shows the source exactly as broadcast
-                    {engineScenario.flashHz > 0 ? `, with bursts of up to ${engineScenario.flashHz} Hz` : ''}. Analysis
-                    keeps running behind the veil.
+                    Unmitigated output{engineScenario.flashHz > 0 ? ` (up to ${engineScenario.flashHz} Hz)` : ''}.
+                    Analysis runs behind the veil.
                   </p>
-                  <button type="button" className="btn btn--ghost" onClick={() => setRevealed(true)}>
-                    <Eye size={14} aria-hidden="true" /> Show raw source
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={requestRevealToggle}>
+                    <Eye size={13} aria-hidden="true" /> Show raw source
                   </button>
                 </div>
               ) : null}
@@ -295,13 +388,30 @@ export function LiveGuard({ active }: LiveGuardProps) {
                 className="panel__canvas"
                 aria-label="SafeView guarded output"
               />
+              {showStartOverlay ? (
+                <div className="veil veil--start" data-testid="start-overlay">
+                  <ShieldCheck size={20} strokeWidth={1.75} className="veil__icon--safe" aria-hidden="true" />
+                  <p className="veil__title">Ready to test live guard</p>
+                  <p className="veil__text">
+                    Starts paused for safety. Demo scenarios contain rapid flashing lights.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    data-testid="start-demo"
+                    onClick={requestPlayToggle}
+                  >
+                    <Play size={14} aria-hidden="true" /> Start live demo
+                  </button>
+                </div>
+              ) : null}
               {outVeiled ? (
                 <div className="veil" data-testid="out-veil">
                   <TriangleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
                   <p className="veil__title">Mitigation is off</p>
-                  <p className="veil__text">With the guard bypassed, this panel would flash too.</p>
-                  <button type="button" className="btn btn--ghost" onClick={() => setRevealed(true)}>
-                    <Eye size={14} aria-hidden="true" /> Show anyway
+                  <p className="veil__text">With the guard bypassed, this panel flashes too.</p>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={requestRevealToggle}>
+                    <Eye size={13} aria-hidden="true" /> Show anyway
                   </button>
                 </div>
               ) : null}
@@ -340,7 +450,6 @@ export function LiveGuard({ active }: LiveGuardProps) {
         </div>
 
         <div className="proof" data-testid="proof">
-          <span className="eyebrow">Closed-loop proof</span>
           <p className="proof__line">
             <span className={`proof__side proof__side--${levelTone(raw?.hazardLevel ?? 0)}`} data-testid="proof-raw">
               {formatReadout('Raw', raw?.rate ?? 0, raw?.hazardLevel ?? 0)}
@@ -348,28 +457,25 @@ export function LiveGuard({ active }: LiveGuardProps) {
             <span className="proof__arrow" aria-hidden="true">
               →
             </span>
-            <span
-              className={`proof__side proof__side--${guardedTone}`}
-              data-testid="proof-guarded"
-            >
+            <span className={`proof__side proof__side--${guardedTone}`} data-testid="proof-guarded">
               {guardedSummary}
             </span>
           </p>
-          <span className="proof__note">
-            Guarded rate is measured by a second, independent SafeViewCore re-analysing the pixels actually rendered.
-          </span>
+          <Chip tone={snapshot?.badge.tone ?? 'neutral'} testId="guard-badge">
+            {snapshot?.badge.label ?? 'LOADING'}
+          </Chip>
         </div>
       </div>
 
-      <section className="deck" aria-label="Guard controls">
-        <Control label="Transport" hint={`t ${(snapshot?.displayedMediaSec ?? 0).toFixed(2)} s / ${engineScenario.durationSec} s`}>
+      <section className="toolbar" aria-label="Guard controls">
+        <div className="toolbar__row">
           <div className="transport">
             <button
               type="button"
               className="btn btn--primary btn--icon"
               aria-label={settings.playing ? 'Pause' : 'Play'}
               data-testid="play-toggle"
-              onClick={() => update({ playing: !settings.playing })}
+              onClick={requestPlayToggle}
             >
               {settings.playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
             </button>
@@ -383,23 +489,11 @@ export function LiveGuard({ active }: LiveGuardProps) {
               <RotateCcw size={14} aria-hidden="true" />
             </button>
             <BurstMap scenarioId={settings.scenario} time={snapshot?.displayedMediaSec ?? 0} />
+            <span className="transport__time mono">
+              {(snapshot?.displayedMediaSec ?? 0).toFixed(1)}s
+            </span>
           </div>
-        </Control>
 
-        <Control label="Speed" hint={scenario.id === 'slow-pulse' ? 'try 2×' : undefined}>
-          <Segmented<PlaybackSpeed>
-            label="Playback speed"
-            testId="speed"
-            value={settings.speed}
-            options={[
-              { value: 1, label: '1×' },
-              { value: 2, label: '2×' },
-            ]}
-            onChange={(speed) => update({ speed })}
-          />
-        </Control>
-
-        <Control label="Mitigation">
           <Segmented<MitigationMode>
             label="Mitigation mode"
             testId="mode"
@@ -407,69 +501,22 @@ export function LiveGuard({ active }: LiveGuardProps) {
             options={MODE_ORDER.map((mode) => ({ value: mode, label: MODE_LABELS[mode] }))}
             onChange={(mode) => update({ mode })}
           />
-        </Control>
 
-        <Control label="Sensitivity">
-          <Segmented<Preset>
-            label="Sensitivity preset"
-            testId="preset"
-            value={settings.preset}
-            options={[
-              { value: 'standard', label: PRESET_LABELS.standard, title: 'WCAG 2.3.1 / BT.1702: >3 flashes/s, ≥25% area' },
-              { value: 'strict', label: PRESET_LABELS.strict, title: '>2 flashes/s, ≥20% area, 7% luminance swing' },
-            ]}
-            onChange={(preset) => update({ preset })}
-          />
-        </Control>
-
-        <Control label="Lookahead" hint={<span className="mono">{settings.lookaheadMs} ms</span>} className="control--wide">
-          <input
-            type="range"
-            className="range"
-            aria-label="Lookahead (ms)"
-            data-testid="lookahead"
-            min={LOOKAHEAD_MIN}
-            max={LOOKAHEAD_MAX}
-            step={LOOKAHEAD_STEP}
-            value={settings.lookaheadMs}
-            onChange={(event) => update({ lookaheadMs: Number(event.currentTarget.value) })}
-          />
-          <div className="range__scale" aria-hidden="true">
-            <span>{LOOKAHEAD_MIN}</span>
-            <span>{LOOKAHEAD_MAX}</span>
-          </div>
-        </Control>
-
-        <Control label="Overlays & sync">
-          <div className="switches">
+          <div className="toolbar__actions">
             <Switch
-              label="Heatmap 48×27"
+              label="Heatmap"
               testId="heatmap-toggle"
-              icon={<Grid3x3 size={14} aria-hidden="true" />}
+              icon={<Grid3x3 size={13} aria-hidden="true" />}
               checked={settings.heatmap}
               onChange={(heatmap) => update({ heatmap })}
             />
-            <Switch
-              label="Sync clicks"
-              testId="audio-toggle"
-              icon={audioOn ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
-              checked={audioOn}
-              disabled={engineState !== 'ready'}
-              onChange={(on) => void toggleAudio(on)}
-            />
-          </div>
-          {audioError ? <p className="control__error">{audioError}</p> : null}
-        </Control>
-
-        <Control label="View">
-          <div className="switches">
             <Segmented<ViewMode>
               label="Split view"
               testId="view"
               size="sm"
               value={view}
               options={[
-                { value: 'side', label: <><Columns2 size={13} aria-hidden="true" /> Side by side</> },
+                { value: 'side', label: <><Columns2 size={13} aria-hidden="true" /> Split</> },
                 { value: 'wipe', label: <><SquareSplitHorizontal size={13} aria-hidden="true" /> Wipe</> },
               ]}
               onChange={setView}
@@ -479,28 +526,166 @@ export function LiveGuard({ active }: LiveGuardProps) {
               className="btn btn--ghost btn--sm"
               aria-pressed={revealed}
               data-testid="reveal-toggle"
-              onClick={() => setRevealed((r) => !r)}
+              onClick={requestRevealToggle}
             >
               {revealed ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
-              {revealed ? 'Veil raw' : 'Reveal raw'}
+              {revealed ? 'Hide raw' : 'Show raw'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              aria-expanded={tuningOpen}
+              data-testid="tuning-toggle"
+              onClick={() => setTuningOpen((o) => !o)}
+            >
+              <SlidersHorizontal size={13} aria-hidden="true" />
+              Tuning
             </button>
           </div>
-        </Control>
+        </div>
+
+        {tuningOpen ? (
+          <div className="toolbar__tray" data-testid="tuning-tray">
+            <Control label="Sensitivity">
+              <Segmented<Preset>
+                label="Sensitivity preset"
+                testId="preset"
+                size="sm"
+                value={settings.preset}
+                options={[
+                  { value: 'standard', label: PRESET_LABELS.standard, title: 'WCAG 2.3.1 / BT.1702: >3 flashes/s, ≥25% area' },
+                  { value: 'strict', label: PRESET_LABELS.strict, title: '>2 flashes/s, ≥20% area, 7% luminance swing' },
+                ]}
+                onChange={(preset) => update({ preset })}
+              />
+            </Control>
+
+            <Control label="Speed">
+              <Segmented<PlaybackSpeed>
+                label="Playback speed"
+                testId="speed"
+                size="sm"
+                value={settings.speed}
+                options={[
+                  { value: 1, label: '1×' },
+                  { value: 2, label: '2×' },
+                ]}
+                onChange={(speed) => update({ speed })}
+              />
+            </Control>
+
+            <Control label="Lookahead" hint={<span className="mono">{settings.lookaheadMs} ms</span>} className="control--wide">
+              <input
+                type="range"
+                className="range"
+                aria-label="Lookahead (ms)"
+                data-testid="lookahead"
+                min={LOOKAHEAD_MIN}
+                max={LOOKAHEAD_MAX}
+                step={LOOKAHEAD_STEP}
+                value={settings.lookaheadMs}
+                onChange={(event) => update({ lookaheadMs: Number(event.currentTarget.value) })}
+              />
+            </Control>
+
+            <Control label="Audio">
+              <Switch
+                label="Sync clicks"
+                testId="audio-toggle"
+                icon={audioOn ? <Volume2 size={13} aria-hidden="true" /> : <VolumeX size={13} aria-hidden="true" />}
+                checked={audioOn}
+                disabled={engineState !== 'ready'}
+                onChange={(on) => void toggleAudio(on)}
+              />
+              {audioError ? <p className="control__error">{audioError}</p> : null}
+            </Control>
+          </div>
+        ) : null}
       </section>
 
       <TelemetryStrip snapshot={snapshot} />
 
-      <section className="scenario-note" aria-label="Scenario notes" data-testid="scenario-note">
-        <div className="scenario-note__head">
-          <h3>{scenario.label}</h3>
-          <Chip tone={hazardExpected ? 'hazard' : 'safe'}>
-            {scenario.expect === 'rate-dependent'
-              ? `Expected at ${settings.speed}×: ${hazardExpected ? 'hazard' : 'clean'}`
-              : `Expected: ${hazardExpected ? 'hazard' : 'clean'}`}
-          </Chip>
+      {warning ? (
+        <div
+          className="modal-backdrop"
+          data-testid="flash-warning-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setWarning(null);
+          }}
+        >
+          <div
+            className="modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="flash-warning-title"
+            aria-describedby="flash-warning-desc"
+            data-testid="flash-warning"
+          >
+            <div className="modal__icon" aria-hidden="true">
+              <ShieldAlert size={22} strokeWidth={1.8} />
+            </div>
+            <h2 id="flash-warning-title" className="modal__title">
+              Flashing lights warning
+            </h2>
+            <p id="flash-warning-desc" className="modal__body">
+              {warning.kind === 'demo'
+                ? 'This live demo generates rapid flashing light patterns (up to 10 Hz) to test real-time mitigation. Choose whether to keep the raw flashing panel hidden or view both sides.'
+                : `Showing the raw source displays unmitigated rapid flashing${engineScenario.flashHz > 0 ? ` (up to ${engineScenario.flashHz} Hz)` : ''} with no protection.`}
+            </p>
+            <div className="modal__actions">
+              {warning.kind === 'demo' ? (
+                <>
+                  <button
+                    ref={modalPrimaryRef}
+                    type="button"
+                    className="btn btn--primary"
+                    data-testid="warning-continue-safe"
+                    onClick={confirmDemoSafe}
+                  >
+                    <ShieldCheck size={14} aria-hidden="true" /> Continue (hide raw strobe)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid="warning-continue-raw"
+                    onClick={confirmDemoWithRaw}
+                  >
+                    <Eye size={14} aria-hidden="true" /> Continue (show raw + guarded)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    data-testid="warning-cancel"
+                    onClick={() => setWarning(null)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    ref={modalPrimaryRef}
+                    type="button"
+                    className="btn btn--primary"
+                    data-testid="warning-continue-raw"
+                    onClick={confirmRevealRaw}
+                  >
+                    <Eye size={14} aria-hidden="true" /> Continue &amp; show flashing
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    data-testid="warning-cancel"
+                    onClick={() => setWarning(null)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         </div>
-        <p>{scenario.note}</p>
-      </section>
+      ) : null}
     </div>
   );
 }

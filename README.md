@@ -2,7 +2,11 @@
 
 Real-time, local-first photosensitivity detection and mitigation for streaming and local video.
 
-**Live Studio:** [safeview-studio.vercel.app](https://safeview-studio.vercel.app) — try the real-time split-screen WebGL2 Guard and 60 fps offline MP4/WebM auditor right in your browser (zero uploads).
+**Live Studio:** [safeview-studio.vercel.app](https://safeview-studio.vercel.app) — real-time split-screen WebGL2 Guard and 60 fps offline MP4/WebM auditor in your browser (starts paused with a flashing-lights consent prompt; zero uploads).
+
+![SafeView Studio Live Guard damping an 8 Hz isoluminant red/cyan strobe from 8.0 flashes/s (HAZARD) to 0.0 flashes/s (SAFE)](docs/images/studio-live-guard.png)
+
+*Static screenshot (no flashing): Live Split-Screen Guard damping an 8 Hz isoluminant red/cyan flash to `0.0 flashes/s (SAFE)` in real time via WebGL2 Smart Damp and a 400 ms lookahead buffer.*
 
 SafeView pairs a zero-dependency **Rust → WebAssembly** ITU-R BT.1702-3 / WCAG 2.3.1 analyzer (**14 KB raw / 7.4 KB gzipped**) with a **400 ms lookahead ring buffer**, **WebGL2 temporal slew-rate clamping ("Smart Damp")**, and lockstep **Web Audio `DelayNode` lip-sync**—so hazardous strobes are damped *before* they reach the screen, with zero cloud servers, zero video uploads, and zero tracking.
 
@@ -33,6 +37,18 @@ SafeView pairs a zero-dependency **Rust → WebAssembly** ITU-R BT.1702-3 / WCAG
 - **Smart Damp (default):** Linear-light anchored luminance slew-rate clamping (`MAX_ANCHORED_EXCURSION = 0.024`) + smooth saturated-red desaturation. Flattens strobes into a calm scene while passing clean video through bit-identically on WebGL2 (when WebGL2 is unavailable, the Canvas 2D fallback applies an approximate sRGB temporal blend).
 - **Soft Dim:** Smooth brightness attenuation + red desaturation during hazardous bursts.
 - **Blackout Shield:** Opaque dark veil for high-sensitivity viewing.
+
+### Spatial Heatmap & Live Telemetry
+
+![SafeView Studio 48x27 spatial hazard heatmap and live telemetry traces](docs/images/studio-telemetry-heatmap.png)
+
+*48×27 spatial hazard heatmap isolating a 30% localized strobe quadrant while live telemetry plots raw vs. damped linear luminance, planned damping envelope, and closed-loop flash rate.*
+
+### Offline File Auditor
+
+![SafeView Studio offline 60 fps MP4 auditor with violation windows and timeline](docs/images/studio-file-auditor.png)
+
+*Local-only 60 fps file auditing with peak spatial heatmap inspection, clickable violation windows, Luminance & Risk timeline, and JSON / printable HTML report export.*
 
 **Honest browser & privacy limits:**
 - Standard MSE `blob:` streams on YouTube, Twitch, and Vimeo work locally. DRM-protected streams (Netflix, Disney+, Prime Video, rented movies) block pixel readback at the browser/OS level—SafeView detects EME blank readbacks without binding Web Audio and leaves native playback untouched.

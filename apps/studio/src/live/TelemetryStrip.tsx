@@ -1,8 +1,8 @@
+import { ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { LiveSnapshot } from '../lib/liveEngine';
 import { SERIES_LENGTH } from '../lib/liveEngine';
-import { Chip } from '../components/Segmented';
-import { MODE_LABELS, formatRate, sparkArea, sparkPath } from '../lib/format';
+import { formatRate, sparkArea, sparkPath } from '../lib/format';
 
 const W = 600;
 const LANE = 44;
@@ -30,7 +30,7 @@ function Lane({ title, scale, children, legend }: LaneProps) {
   );
 }
 
-/** Scrolling 8 s telemetry (rendered at ~10 Hz from engine snapshots, never per frame). */
+/** Collapsible 8 s telemetry drawer (rendered at ~10 Hz from engine snapshots). */
 export function TelemetryStrip({ snapshot }: { snapshot: LiveSnapshot | null }) {
   const series = snapshot?.series;
   const opts = { width: W, height: LANE, slots: SERIES_LENGTH };
@@ -38,20 +38,23 @@ export function TelemetryStrip({ snapshot }: { snapshot: LiveSnapshot | null }) 
   const limit = snapshot?.settings.preset === 'strict' ? 2 : 3;
   const limitY = LANE - (limit / rateMax) * LANE;
   const t = snapshot?.telemetry;
+  const rendererLabel = t?.renderer === 'webgl2' ? 'WebGL2' : t?.renderer === 'canvas2d' ? 'Canvas 2D' : 'WASM';
+  const dampPct = Math.round((snapshot?.dampingStrength ?? 0) * 100);
 
   return (
-    <section className="telemetry" aria-label="Live telemetry" data-testid="telemetry">
-      <header className="telemetry__head">
-        <div className="telemetry__badge">
-          <span className="eyebrow">Guard state</span>
-          <Chip tone={snapshot?.badge.tone ?? 'neutral'} testId="guard-badge">
-            {snapshot?.badge.label ?? 'LOADING'}
-          </Chip>
-        </div>
+    <details className="drawer" data-testid="telemetry">
+      <summary className="drawer__summary">
+        <span className="drawer__title">Live telemetry</span>
+        <span className="drawer__meta mono">
+          {rendererLabel} · damp {dampPct}% · {t?.queueDepth ?? 0} fr queue · {(t?.analysisFps ?? 0).toFixed(0)} fps
+        </span>
+        <ChevronDown size={15} className="drawer__chev" aria-hidden="true" />
+      </summary>
+      <div className="drawer__body drawer__body--flush">
         <dl className="telemetry__stats">
           <div>
             <dt>Envelope</dt>
-            <dd>{Math.round((snapshot?.dampingStrength ?? 0) * 100)}%</dd>
+            <dd>{dampPct}%</dd>
           </div>
           <div>
             <dt>Red desat</dt>
@@ -66,62 +69,58 @@ export function TelemetryStrip({ snapshot }: { snapshot: LiveSnapshot | null }) 
             <dd>{(t?.analysisFps ?? 0).toFixed(0)} fps</dd>
           </div>
           <div>
-            <dt>Mode</dt>
-            <dd>{snapshot ? MODE_LABELS[snapshot.settings.mode] : '—'}</dd>
-          </div>
-          <div>
             <dt>Renderer</dt>
-            <dd>{t?.renderer === 'webgl2' ? 'WebGL2' : t?.renderer === 'canvas2d' ? 'Canvas 2D' : '—'}</dd>
+            <dd>{rendererLabel}</dd>
           </div>
         </dl>
-      </header>
-      <div className="telemetry__lanes">
-        <Lane
-          title="Luminance"
-          scale="0–1 linear"
-          legend={
-            <>
-              <span className="key key--raw">Raw</span>
-              <span className="key key--out">Guarded</span>
-            </>
-          }
-        >
-          {series ? (
-            <>
-              <path className="trace trace--raw" d={sparkPath(series.rawLuma, { ...opts, max: 1 })} vectorEffect="non-scaling-stroke" />
-              <path className="trace trace--out" d={sparkPath(series.outLuma, { ...opts, max: 1 })} vectorEffect="non-scaling-stroke" />
-            </>
-          ) : null}
-        </Lane>
-        <Lane title="Damping" scale="envelope 0–1" legend={<span className="key key--damp">Planned envelope</span>}>
-          {series ? (
-            <>
-              <path className="fill fill--damp" d={sparkArea(series.damping, { ...opts, max: 1 })} />
-              <path className="trace trace--damp" d={sparkPath(series.damping, { ...opts, max: 1 })} vectorEffect="non-scaling-stroke" />
-            </>
-          ) : null}
-        </Lane>
-        <Lane
-          title="Flash rate"
-          scale={`0–${rateMax} /s · limit >${limit}`}
-          legend={
-            <>
-              <span className="key key--raw">Raw {formatRate(snapshot?.raw.rate ?? 0)}</span>
-              <span className="key key--out">
-                Guarded {snapshot?.proofStatus === 'live' ? formatRate(snapshot.guarded.rate) : '—'}
-              </span>
-            </>
-          }
-        >
-          <line className="lane__limit" x1="0" x2={W} y1={limitY} y2={limitY} vectorEffect="non-scaling-stroke" />
-          {series ? (
-            <>
-              <path className="trace trace--raw" d={sparkPath(series.rawRate, { ...opts, max: rateMax })} vectorEffect="non-scaling-stroke" />
-              <path className="trace trace--out" d={sparkPath(series.outRate, { ...opts, max: rateMax })} vectorEffect="non-scaling-stroke" />
-            </>
-          ) : null}
-        </Lane>
+        <div className="telemetry__lanes">
+          <Lane
+            title="Luminance"
+            scale="0–1 linear"
+            legend={
+              <>
+                <span className="key key--raw">Raw</span>
+                <span className="key key--out">Guarded</span>
+              </>
+            }
+          >
+            {series ? (
+              <>
+                <path className="trace trace--raw" d={sparkPath(series.rawLuma, { ...opts, max: 1 })} vectorEffect="non-scaling-stroke" />
+                <path className="trace trace--out" d={sparkPath(series.outLuma, { ...opts, max: 1 })} vectorEffect="non-scaling-stroke" />
+              </>
+            ) : null}
+          </Lane>
+          <Lane title="Damping" scale="envelope 0–1" legend={<span className="key key--damp">Planned envelope</span>}>
+            {series ? (
+              <>
+                <path className="fill fill--damp" d={sparkArea(series.damping, { ...opts, max: 1 })} />
+                <path className="trace trace--damp" d={sparkPath(series.damping, { ...opts, max: 1 })} vectorEffect="non-scaling-stroke" />
+              </>
+            ) : null}
+          </Lane>
+          <Lane
+            title="Flash rate"
+            scale={`0–${rateMax}/s · >${limit}`}
+            legend={
+              <>
+                <span className="key key--raw">Raw {formatRate(snapshot?.raw.rate ?? 0)}</span>
+                <span className="key key--out">
+                  Guarded {snapshot?.proofStatus === 'live' ? formatRate(snapshot.guarded.rate) : '—'}
+                </span>
+              </>
+            }
+          >
+            <line className="lane__limit" x1="0" x2={W} y1={limitY} y2={limitY} vectorEffect="non-scaling-stroke" />
+            {series ? (
+              <>
+                <path className="trace trace--raw" d={sparkPath(series.rawRate, { ...opts, max: rateMax })} vectorEffect="non-scaling-stroke" />
+                <path className="trace trace--out" d={sparkPath(series.outRate, { ...opts, max: rateMax })} vectorEffect="non-scaling-stroke" />
+              </>
+            ) : null}
+          </Lane>
+        </div>
       </div>
-    </section>
+    </details>
   );
 }
