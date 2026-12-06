@@ -15,7 +15,7 @@ interface SegmentedProps<T extends string | number> {
   testId?: string;
 }
 
-/** Instrument-style segmented control (buttons with `aria-pressed`). */
+/** Sharp monochrome segmented switch (`aria-pressed`). */
 export function Segmented<T extends string | number>({ label, value, options, onChange, size = 'md', testId }: SegmentedProps<T>) {
   return (
     <div className={`segmented segmented--${size}`} role="group" aria-label={label} data-testid={testId}>
@@ -47,7 +47,6 @@ interface ControlProps {
   className?: string;
 }
 
-/** Labelled control cell used in the control decks. */
 export function Control({ label, hint, children, className }: ControlProps) {
   return (
     <div className={`control ${className ?? ''}`}>
@@ -69,7 +68,8 @@ interface SwitchProps {
   disabled?: boolean;
 }
 
-export function Switch({ label, checked, onChange, icon, testId, disabled }: SwitchProps) {
+/** ASCII checkbox switch: `[x] LABEL` / `[ ] LABEL`. */
+export function Switch({ label, checked, onChange, testId, disabled }: SwitchProps) {
   return (
     <button
       type="button"
@@ -80,11 +80,10 @@ export function Switch({ label, checked, onChange, icon, testId, disabled }: Swi
       disabled={disabled}
       onClick={() => onChange(!checked)}
     >
-      {icon}
-      <span className="switch__label">{label}</span>
-      <span className="switch__track" aria-hidden="true">
-        <span className="switch__thumb" />
+      <span className="switch__box" aria-hidden="true">
+        {checked ? '[x]' : '[ ]'}
       </span>
+      <span className="switch__label">{label}</span>
     </button>
   );
 }
@@ -92,7 +91,6 @@ export function Switch({ label, checked, onChange, icon, testId, disabled }: Swi
 export function Chip({ tone, children, testId }: { tone: string; children: ReactNode; testId?: string }) {
   return (
     <span className={`chip chip--${tone}`} data-testid={testId}>
-      <span className="chip__dot" aria-hidden="true" />
       {children}
     </span>
   );

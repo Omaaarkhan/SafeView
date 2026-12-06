@@ -3,11 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 export type Theme = 'light' | 'dark';
 const KEY = 'safeview.studio.theme';
 
-function systemTheme(): Theme {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'dark';
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-}
-
 function storedTheme(): Theme | null {
   try {
     const value = window.localStorage.getItem(KEY);
@@ -17,9 +12,9 @@ function storedTheme(): Theme | null {
   }
 }
 
-/** Light/dark theme: follows the OS until the user picks one (remembered per browser). */
+/** Stark monochrome B&W: defaults to void black ('dark'); toggle inverts to stark white ('light'). */
 export function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(() => storedTheme() ?? systemTheme());
+  const [theme, setTheme] = useState<Theme>(() => storedTheme() ?? 'dark');
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;

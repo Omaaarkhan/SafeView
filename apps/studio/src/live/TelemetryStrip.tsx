@@ -1,4 +1,3 @@
-import { ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { LiveSnapshot } from '../lib/liveEngine';
 import { SERIES_LENGTH } from '../lib/liveEngine';
@@ -30,7 +29,7 @@ function Lane({ title, scale, children, legend }: LaneProps) {
   );
 }
 
-/** Collapsible 8 s telemetry drawer (rendered at ~10 Hz from engine snapshots). */
+/** Monochrome B&W oscilloscope telemetry drawer. */
 export function TelemetryStrip({ snapshot }: { snapshot: LiveSnapshot | null }) {
   const series = snapshot?.series;
   const opts = { width: W, height: LANE, slots: SERIES_LENGTH };
@@ -38,49 +37,50 @@ export function TelemetryStrip({ snapshot }: { snapshot: LiveSnapshot | null }) 
   const limit = snapshot?.settings.preset === 'strict' ? 2 : 3;
   const limitY = LANE - (limit / rateMax) * LANE;
   const t = snapshot?.telemetry;
-  const rendererLabel = t?.renderer === 'webgl2' ? 'WebGL2' : t?.renderer === 'canvas2d' ? 'Canvas 2D' : 'WASM';
+  const rendererLabel = t?.renderer === 'webgl2' ? 'WEBGL2' : t?.renderer === 'canvas2d' ? '2D' : 'WASM';
   const dampPct = Math.round((snapshot?.dampingStrength ?? 0) * 100);
 
   return (
     <details className="drawer" data-testid="telemetry">
       <summary className="drawer__summary">
-        <span className="drawer__title">Live telemetry</span>
-        <span className="drawer__meta mono">
-          {rendererLabel} · damp {dampPct}% · {t?.queueDepth ?? 0} fr queue · {(t?.analysisFps ?? 0).toFixed(0)} fps
+        <span className="drawer__toggle" aria-hidden="true" />
+        <span className="drawer__num">01</span>
+        <span className="drawer__title">SCOPE</span>
+        <span className="drawer__meta">
+          {rendererLabel} · DAMP {dampPct}% · {t?.queueDepth ?? 0}FR · {(t?.analysisFps ?? 0).toFixed(0)}FPS
         </span>
-        <ChevronDown size={15} className="drawer__chev" aria-hidden="true" />
       </summary>
       <div className="drawer__body drawer__body--flush">
         <dl className="telemetry__stats">
           <div>
-            <dt>Envelope</dt>
+            <dt>DAMP</dt>
             <dd>{dampPct}%</dd>
           </div>
           <div>
-            <dt>Red desat</dt>
+            <dt>RED</dt>
             <dd>{Math.round((snapshot?.redDesatStrength ?? 0) * 100)}%</dd>
           </div>
           <div>
-            <dt>Queue</dt>
-            <dd>{t?.queueDepth ?? 0} fr</dd>
+            <dt>QUEUE</dt>
+            <dd>{t?.queueDepth ?? 0}FR</dd>
           </div>
           <div>
-            <dt>Analysis</dt>
-            <dd>{(t?.analysisFps ?? 0).toFixed(0)} fps</dd>
+            <dt>FPS</dt>
+            <dd>{(t?.analysisFps ?? 0).toFixed(0)}</dd>
           </div>
           <div>
-            <dt>Renderer</dt>
+            <dt>GPU</dt>
             <dd>{rendererLabel}</dd>
           </div>
         </dl>
         <div className="telemetry__lanes">
           <Lane
-            title="Luminance"
-            scale="0–1 linear"
+            title="LUMA"
+            scale="0–1"
             legend={
               <>
-                <span className="key key--raw">Raw</span>
-                <span className="key key--out">Guarded</span>
+                <span className="key key--raw">RAW</span>
+                <span className="key key--out">OUT</span>
               </>
             }
           >
@@ -91,7 +91,7 @@ export function TelemetryStrip({ snapshot }: { snapshot: LiveSnapshot | null }) 
               </>
             ) : null}
           </Lane>
-          <Lane title="Damping" scale="envelope 0–1" legend={<span className="key key--damp">Planned envelope</span>}>
+          <Lane title="DAMP" scale="0–1" legend={<span className="key key--damp">ENV</span>}>
             {series ? (
               <>
                 <path className="fill fill--damp" d={sparkArea(series.damping, { ...opts, max: 1 })} />
@@ -100,13 +100,13 @@ export function TelemetryStrip({ snapshot }: { snapshot: LiveSnapshot | null }) 
             ) : null}
           </Lane>
           <Lane
-            title="Flash rate"
-            scale={`0–${rateMax}/s · >${limit}`}
+            title="RATE"
+            scale={`>${limit}/S`}
             legend={
               <>
-                <span className="key key--raw">Raw {formatRate(snapshot?.raw.rate ?? 0)}</span>
+                <span className="key key--raw">RAW {formatRate(snapshot?.raw.rate ?? 0)}</span>
                 <span className="key key--out">
-                  Guarded {snapshot?.proofStatus === 'live' ? formatRate(snapshot.guarded.rate) : '—'}
+                  OUT {snapshot?.proofStatus === 'live' ? formatRate(snapshot.guarded.rate) : '—'}
                 </span>
               </>
             }

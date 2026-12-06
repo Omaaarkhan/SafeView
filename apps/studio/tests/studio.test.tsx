@@ -45,7 +45,7 @@ beforeEach(async () => {
     root.render(<App />);
   });
   // Both WASM cores loaded and the engine attached.
-  await waitFor(() => !container.textContent?.includes('Loading WASM core'));
+  await waitFor(() => !container.textContent?.includes('LOADING WASM'));
 });
 
 afterEach(async () => {
@@ -144,7 +144,7 @@ describe('Live Guard workspace', () => {
     await click($('[data-testid="start-demo"]'));
     const dialog = $('[data-testid="flash-warning"]');
     expect(dialog.getAttribute('role')).toBe('alertdialog');
-    expect(dialog.textContent).toContain('Flashing lights warning');
+    expect(dialog.textContent).toContain('FLASHING LIGHTS');
     expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Play');
 
     // Cancel keeps the demo paused and closes the dialog.
@@ -177,7 +177,7 @@ describe('Live Guard workspace', () => {
     expect(container.querySelector('[data-testid="raw-veil"]')).not.toBeNull();
 
     await click($('[data-testid="reveal-toggle"]'));
-    expect($('[data-testid="flash-warning"]').textContent).toContain('unmitigated rapid flashing');
+    expect($('[data-testid="flash-warning"]').textContent).toContain('Unmitigated flashing');
     await click($('[data-testid="warning-cancel"]'));
     expect(container.querySelector('[data-testid="raw-veil"]')).not.toBeNull();
 
@@ -194,18 +194,18 @@ describe('Live Guard workspace', () => {
     await click($('[data-scenario="pan-clean"]'));
     expect($('[data-scenario="pan-clean"]').getAttribute('aria-pressed')).toBe('true');
     expect($('[data-scenario="strobe-8hz"]').getAttribute('aria-pressed')).toBe('false');
-    expect($('[data-testid="scenario-note"]').textContent).toContain('Checkerboard Pan');
-    expect($('[data-testid="scenario-note"]').textContent).toContain('Expected: clean');
+    expect($('[data-testid="scenario-note"]').textContent).toContain('CHECKERBOARD PAN');
+    expect($('[data-testid="scenario-note"]').textContent).toContain('EXPECTED: CLEAN');
   });
 
   it('speed toggle in tuning flips the slow-pulse expectation from clean to hazard', async () => {
     await click($('[data-scenario="slow-pulse"]'));
-    expect($('[data-testid="scenario-note"]').textContent).toContain('Expected at 1×: clean');
+    expect($('[data-testid="scenario-note"]').textContent).toContain('EXPECTED @ 1×: CLEAN');
     await click($('[data-testid="tuning-toggle"]'));
     await click(buttonIn('speed', '2×'));
     expect(buttonIn('speed', '2×').getAttribute('aria-pressed')).toBe('true');
     expect(buttonIn('speed', '1×').getAttribute('aria-pressed')).toBe('false');
-    expect($('[data-testid="scenario-note"]').textContent).toContain('Expected at 2×: hazard');
+    expect($('[data-testid="scenario-note"]').textContent).toContain('EXPECTED @ 2×: HAZARD');
   });
 
   it('mode switching updates the guarded panel and veils it when mitigation is off', async () => {
@@ -231,7 +231,7 @@ describe('Live Guard workspace', () => {
     await click(heat);
     expect(heat.getAttribute('aria-checked')).toBe('true');
 
-    await click(buttonIn('view', 'Wipe'));
+    await click(buttonIn('view', 'WIPE'));
     expect($('[data-testid="stage"]').dataset.view).toBe('wipe');
     expect(container.querySelector('[role="slider"][aria-label="Split position"]')).not.toBeNull();
 
@@ -245,7 +245,7 @@ describe('Live Guard workspace', () => {
       range.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(range.value).toBe('550');
-    expect($('.panel--out .panel__meta').textContent).toContain('+550 ms');
+    expect($('.panel--out .panel__meta').textContent).toContain('+550MS');
   });
 
   it('renders the closed-loop proof readout and telemetry strip lanes', async () => {
