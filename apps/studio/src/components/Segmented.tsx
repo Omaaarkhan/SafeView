@@ -3,31 +3,29 @@ import type { ReactNode } from 'react';
 export interface SegmentOption<T extends string | number> {
   value: T;
   label: ReactNode;
-  title?: string;
 }
 
 interface SegmentedProps<T extends string | number> {
+  /** Accessible name for the group. */
   label: string;
   value: T;
   options: readonly SegmentOption<T>[];
   onChange: (value: T) => void;
-  size?: 'sm' | 'md';
   testId?: string;
 }
 
-/** Sharp monochrome segmented switch (`aria-pressed`). */
-export function Segmented<T extends string | number>({ label, value, options, onChange, size = 'md', testId }: SegmentedProps<T>) {
+/** One-of-many choice; the current option is shown as an inverted block. */
+export function Segmented<T extends string | number>({ label, value, options, onChange, testId }: SegmentedProps<T>) {
   return (
-    <div className={`segmented segmented--${size}`} role="group" aria-label={label} data-testid={testId}>
+    <div className="group" role="group" aria-label={label} data-testid={testId}>
       {options.map((option) => {
         const active = option.value === value;
         return (
           <button
             key={String(option.value)}
             type="button"
-            className="segmented__item"
+            className="key"
             aria-pressed={active}
-            title={option.title}
             onClick={() => {
               if (!active) onChange(option.value);
             }}
@@ -40,58 +38,28 @@ export function Segmented<T extends string | number>({ label, value, options, on
   );
 }
 
-interface ControlProps {
-  label: string;
-  hint?: ReactNode;
+interface ToggleProps {
   children: ReactNode;
-  className?: string;
-}
-
-export function Control({ label, hint, children, className }: ControlProps) {
-  return (
-    <div className={`control ${className ?? ''}`}>
-      <div className="control__label">
-        <span>{label}</span>
-        {hint ? <span className="control__hint">{hint}</span> : null}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-interface SwitchProps {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  icon?: ReactNode;
+  pressed: boolean;
+  onChange: (pressed: boolean) => void;
   testId?: string;
   disabled?: boolean;
+  title?: string;
 }
 
-/** ASCII checkbox switch: `[x] LABEL` / `[ ] LABEL`. */
-export function Switch({ label, checked, onChange, testId, disabled }: SwitchProps) {
+/** On/off key; inverted while on. */
+export function Toggle({ children, pressed, onChange, testId, disabled, title }: ToggleProps) {
   return (
     <button
       type="button"
-      role="switch"
-      aria-checked={checked}
-      className="switch"
+      className="key"
+      aria-pressed={pressed}
       data-testid={testId}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
+      title={title}
+      onClick={() => onChange(!pressed)}
     >
-      <span className="switch__box" aria-hidden="true">
-        {checked ? '[x]' : '[ ]'}
-      </span>
-      <span className="switch__label">{label}</span>
-    </button>
-  );
-}
-
-export function Chip({ tone, children, testId }: { tone: string; children: ReactNode; testId?: string }) {
-  return (
-    <span className={`chip chip--${tone}`} data-testid={testId}>
       {children}
-    </span>
+    </button>
   );
 }

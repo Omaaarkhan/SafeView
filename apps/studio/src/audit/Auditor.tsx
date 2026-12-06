@@ -3,13 +3,12 @@ import {
   GRID_H,
   GRID_W,
   auditVideoElement,
-  drawHeatmapOverlay,
   formatTimecode,
   type AuditProgress,
   type AuditReport,
   type Preset,
 } from '@safeview/web-engine';
-import { Chip, Control, Segmented, Switch } from '../components/Segmented';
+import { Segmented, Toggle } from '../components/Segmented';
 import {
   ACCEPTED_VIDEO,
   AuditSeries,
@@ -24,7 +23,7 @@ import {
   type TimelineBin,
 } from '../lib/audit';
 import { createCore } from '../lib/core';
-import { PRESET_LABELS, formatPercent, formatSeconds, hazardKindLabel } from '../lib/format';
+import { formatPercent, formatSeconds, hazardKindLabel } from '../lib/format';
 import { Timeline } from './Timeline';
 
 type Phase = 'empty' | 'ready' | 'scanning' | 'done' | 'error';
@@ -73,7 +72,7 @@ export function Auditor() {
   const acceptFile = useCallback((file: File | null | undefined) => {
     if (!file) return;
     if (!isProbablyVideo(file)) {
-      setError(`“${file.name}” does not look like a video file (MP4 / WebM / MOV).`);
+      setError(`${file.name} does not look like a video. Choose an MP4, WebM or MOV file.`);
       return;
     }
     abortRef.current?.abort();
@@ -211,11 +210,21 @@ export function Auditor() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const win = selected !== null ? report?.windows[selected] : undefined;
     if (!win || !showHeatmap) return;
-    drawHeatmapOverlay(ctx, win.peakHeatmap, report?.gridWidth ?? GRID_W, report?.gridHeight ?? GRID_H, canvas.width, canvas.height, {
-      opacity: 0.72,
-      threshold: 8,
-      gridLines: true,
-    });
+    // One dot per flagged tile, sized by how hard it flashed. CSS blends it as a difference,
+    // so the dots stay visible on any picture without adding a colour.
+    const gw = report?.gridWidth ?? GRID_W;
+    const gh = report?.gridHeight ?? GRID_H;
+    const tw = canvas.width / gw;
+    const th = canvas.height / gh;
+    ctx.fillStyle = '#fff';
+    for (let y = 0; y < gh; y += 1) {
+      for (let x = 0; x < gw; x += 1) {
+        const value = win.peakHeatmap[y * gw + x];
+        if (value < 8) continue;
+        const size = Math.max(1.5, Math.min(tw, th) * (0.12 + 0.3 * (value / 255)));
+        ctx.fillRect((x + 0.5) * tw - size / 2, (y + 0.5) * th - size / 2, size, size);
+      }
+    }
   }, [selected, report, showHeatmap, aspect]);
 
   const seek = useCallback((timeSec: number) => {
@@ -239,227 +248,210 @@ export function Auditor() {
   const scanning = phase === 'scanning';
   const fraction = scanning ? (progress?.fraction ?? 0) : report ? (report.aborted ? (progress?.fraction ?? 0) : 1) : 0;
   const limit = preset === 'strict' ? 2 : 3;
+  const dropHandlers = {
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      setDragging(true);
+    },
+    onDragLeave: (event: DragEvent<HTMLElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+    },
+    onDrop,
+  };
 
   return (
-    <div className="auditor" data-testid="auditor-workspace">
-      <div className="frame">
-        <section
-          className={`dropzone ${dragging ? 'is-dragging' : ''} ${loaded ? 'has-file' : ''}`}
-          aria-label="Video file"
-          data-testid="dropzone"
-          onDragOver={(event) => {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'copy';
-            setDragging(true);
-          }}
-          onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
-          }}
-          onDrop={onDrop}
-        >
-          <div className="dropzone__body">
-            <span className="dropzone__glyph" aria-hidden="true">
-              {loaded ? '[FILE]' : '[+]'}
-            </span>
-            <div className="dropzone__info">
-              <p className="dropzone__title">
-                {loaded ? loaded.file.name : 'DROP VIDEO :: MP4 / WEBM / MOV'}
-                {loaded ? <span className="dropzone__size">{formatBytes(loaded.file.size)}</span> : null}
-              </p>
-              <p className="privacy" data-testid="privacy-note">
-                LOCAL WASM · Files never leave your device · 0 UPLOADS
-              </p>
-            </div>
-            <button type="button" className="btn" onClick={() => inputRef.current?.click()}>
-              {loaded ? 'REPLACE' : 'BROWSE'}
-            </button>
-            <input
-              ref={inputRef}
-              type="file"
-              accept={ACCEPTED_VIDEO}
-              className="visually-hidden"
-              data-testid="file-input"
-              aria-label="Choose a video file"
-              onChange={onPick}
-            />
-          </div>
-        </section>
+    <div className="audit" data-testid="auditor-workspace" data-dragging={dragging} {...dropHandlers}>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={ACCEPTED_VIDEO}
+        className="visually-hidden"
+        data-testid="file-input"
+        aria-label="Choose a video file"
+        tabIndex={-1}
+        onChange={onPick}
+      />
 
-        <section className="deck deck--audit" aria-label="Audit settings">
-          <Control label="PRESET">
-            <Segmented<Preset>
-              label="Audit preset"
-              testId="audit-preset"
-              value={preset}
-              options={[
-                { value: 'standard', label: PRESET_LABELS.standard },
-                { value: 'strict', label: PRESET_LABELS.strict },
-              ]}
-              onChange={setPreset}
-            />
-          </Control>
-          <Control label="FPS">
-            <Segmented<SampleFps>
-              label="Sample FPS"
-              testId="audit-fps"
-              value={sampleFps}
-              options={[
-                { value: 24, label: '24' },
-                { value: 30, label: '30' },
-                { value: 60, label: '60' },
-              ]}
-              onChange={setSampleFps}
-            />
-          </Control>
-          <Control
-            label="SCAN"
-            className="control--grow"
-            hint={scanning && progress ? `${formatTimecode(progress.timeSec)} · ${progress.analyzedFrames}FR` : undefined}
-          >
-            <div className="scanbar">
-              {scanning ? (
-                <button type="button" className="btn" data-testid="cancel-scan" onClick={cancelScan}>
-                  [×] STOP
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn--primary"
-                  data-testid="start-scan"
-                  disabled={!loaded}
-                  onClick={() => void startScan()}
-                >
-                  ▶ {report ? 'RE-SCAN' : 'SCAN'}
-                </button>
-              )}
-              <div
-                className="progress"
-                role="progressbar"
-                aria-label="Scan progress"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(fraction * 100)}
-              >
-                <div className="progress__fill" style={{ width: `${(fraction * 100).toFixed(1)}%` }} />
-              </div>
-              <span className="progress__pct">{Math.round(fraction * 100)}%</span>
-            </div>
-          </Control>
-        </section>
-
-        {error ? (
-          <p className="alert" role="alert">
-            [!] {error}
+      {!loaded ? (
+        <section className="intro intro--audit" data-testid="dropzone">
+          <h1 className="intro__line">
+            Check a video
+            <br />
+            for flashing.
+          </h1>
+          <button type="button" className="button button--solid" onClick={() => inputRef.current?.click()}>
+            Choose a video
+          </button>
+          <p className="intro__note" data-testid="privacy-note">
+            Or drop one anywhere. It never leaves this device.
           </p>
-        ) : null}
+        </section>
+      ) : (
+        <div className="audit__body">
+          <div className="preview" style={{ aspectRatio: String(aspect) }}>
+            <video ref={previewRef} className="preview__video" src={loaded.url} controls playsInline preload="metadata" />
+            <canvas ref={heatRef} className="preview__heat" width={960} height={Math.round(960 / aspect)} aria-hidden="true" />
+          </div>
 
-        {kpis ? (
-          <section className="kpis" aria-label="Audit summary" data-testid="kpis">
-            <Kpi label="SCANNED" value={formatSeconds(kpis.scannedSec)} sub={`${report?.analyzedFrames ?? 0} FR`} />
-            <Kpi label="WINDOWS" value={String(kpis.windows)} sub={formatSeconds(kpis.totalHazardSec, 2)} />
-            <Kpi label="PEAK" value={`${kpis.peakFlashesPerSec.toFixed(0)}/s`} sub={`>${limit}`} />
-            <Kpi label="AREA" value={formatPercent(kpis.maxAreaPct)} sub="MAX" />
-            <Kpi label="TYPE" value={kpis.hazardTypes} sub={kpis.hazardKindNames.length ? 'FLAGGED' : 'NONE'} small />
-            <div className="kpi kpi--verdict">
-              <span className="kpi__label">VERDICT</span>
-              <Chip tone={kpis.verdictTone} testId="verdict">
-                {kpis.verdict}
-              </Chip>
-              <span className="kpi__sub">
-                {report!.sampleFps.toFixed(0)}FPS · ≤{(report!.sampleFps / 2).toFixed(0)}HZ
-              </span>
-            </div>
-          </section>
-        ) : null}
-
-        {loaded ? (
-          <section className="review" aria-label="Review">
-            <div className="preview" style={{ aspectRatio: String(aspect) }}>
-              <video ref={previewRef} className="preview__video" src={loaded.url} controls playsInline preload="metadata" />
-              <canvas ref={heatRef} className="preview__heat" width={480} height={Math.round(480 / aspect)} aria-hidden="true" />
-            </div>
-            <div className="review__side">
-              <div className="section-head">
-                <h2 className="eyebrow">WINDOWS</h2>
-                <Switch label="HEATMAP" checked={showHeatmap} onChange={setShowHeatmap} />
-              </div>
-              {report && report.windows.length > 0 ? (
-                <ol className="windows" data-testid="window-list">
-                  {report.windows.map((w, i) => (
-                    <li key={`${w.startSec}-${i}`}>
-                      <button type="button" className="window-row" aria-pressed={selected === i} onClick={() => selectWindow(i)}>
-                        <span className="window-row__idx">{String(i + 1).padStart(2, '0')}</span>
-                        <span className="window-row__tc">
-                          {formatTimecode(w.startSec)}–{formatTimecode(w.endSec)}
-                        </span>
-                        <span className="window-row__stat">{w.peakFlashesPerSec}/s</span>
-                        <span className="window-row__stat">{w.maxAreaPct.toFixed(0)}%</span>
-                        <span className="window-row__kind">{hazardKindLabel(w.hazardKind)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="empty-note">
-                  {scanning ? 'SCANNING...' : report ? '0 VIOLATIONS' : 'PRESS SCAN'}
+          <div className="result">
+            {kpis ? (
+              <div data-testid="kpis">
+                <p className="verdict" data-testid="verdict" data-tone={kpis.verdictTone}>
+                  {kpis.verdict.toLowerCase().replace(' · ', ', ')}
                 </p>
-              )}
-              {report ? (
-                <div className="exports">
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    data-testid="export-json"
-                    onClick={() => downloadText(reportToJson(report), exportFileName(report.fileName, 'json'), 'application/json')}
-                  >
-                    ↓ JSON
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    data-testid="export-html"
-                    onClick={() => downloadText(reportToHtml(report), exportFileName(report.fileName, 'html'), 'text/html')}
-                  >
-                    ↓ HTML REPORT
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          </section>
-        ) : null}
+                <dl className="facts">
+                  <div>
+                    <dt>{kpis.windows}</dt>
+                    <dd>{kpis.windows === 1 ? 'unsafe stretch' : 'unsafe stretches'}</dd>
+                  </div>
+                  <div>
+                    <dt>{kpis.peakFlashesPerSec.toFixed(0)}/s</dt>
+                    <dd>fastest flashing</dd>
+                  </div>
+                  <div>
+                    <dt>{formatPercent(kpis.maxAreaPct, 0)}</dt>
+                    <dd>of the picture, at most</dd>
+                  </div>
+                  <div>
+                    <dt>{formatSeconds(kpis.scannedSec)}</dt>
+                    <dd>checked</dd>
+                  </div>
+                </dl>
+              </div>
+            ) : (
+              <p className="result__wait">{scanning ? `Checking, ${Math.round(fraction * 100)}%` : 'Not checked yet.'}</p>
+            )}
 
-        {loaded && (bins.length > 0 || scanning) ? (
-          <section className="timeline-card" aria-label="Luminance and risk timeline">
-            <div className="section-head">
-              <h2 className="eyebrow">TIMELINE</h2>
-              <span className="section-head__aside">CLICK TO SEEK</span>
-            </div>
-            <Timeline
-              bins={bins}
-              durationSec={duration || (scanRef.current?.duration ?? 0)}
-              windows={report?.windows ?? []}
-              selected={selected}
-              scannedFraction={fraction}
-              limit={limit}
-              onSeek={seek}
-              onSelectWindow={selectWindow}
-              playheadRef={playheadRef}
-            />
-          </section>
-        ) : null}
+            {report && report.windows.length > 0 ? (
+              <ol className="windows" data-testid="window-list">
+                {report.windows.map((w, i) => (
+                  <li key={`${w.startSec}-${i}`}>
+                    <button type="button" className="window" aria-pressed={selected === i} onClick={() => selectWindow(i)}>
+                      <span>
+                        {formatTimecode(w.startSec)}–{formatTimecode(w.endSec)}
+                      </span>
+                      <span>{w.peakFlashesPerSec}/s</span>
+                      <span>{w.maxAreaPct.toFixed(0)}%</span>
+                      <span className="window__kind">{hazardKindLabel(w.hazardKind).toLowerCase()}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+          </div>
+
+          {bins.length > 0 || scanning ? (
+            <section className="audit__timeline" aria-label="Brightness and flash rate over time">
+              <Timeline
+                bins={bins}
+                durationSec={duration || (scanRef.current?.duration ?? 0)}
+                windows={report?.windows ?? []}
+                selected={selected}
+                scannedFraction={fraction}
+                limit={limit}
+                onSeek={seek}
+                onSelectWindow={selectWindow}
+                playheadRef={playheadRef}
+              />
+            </section>
+          ) : null}
+        </div>
+      )}
+
+      {error ? (
+        <p className="audit__error" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="deck" aria-label="Check settings">
+        <div className="group">
+          {loaded ? (
+            <span className="deck__file" title={loaded.file.name}>
+              {loaded.file.name} <i>{formatBytes(loaded.file.size)}</i>
+            </span>
+          ) : null}
+          {loaded ? (
+            <button type="button" className="key" onClick={() => inputRef.current?.click()}>
+              change
+            </button>
+          ) : null}
+        </div>
+
+        <div className="group">
+          <Toggle
+            pressed={preset === 'strict'}
+            testId="audit-preset"
+            title="Flag more than 2 flashes a second instead of 3"
+            onChange={(strict) => setPreset(strict ? 'strict' : 'standard')}
+          >
+            strict
+          </Toggle>
+          <Segmented<SampleFps>
+            label="Frames checked per second"
+            testId="audit-fps"
+            value={sampleFps}
+            options={[
+              { value: 24, label: '24' },
+              { value: 30, label: '30' },
+              { value: 60, label: '60 fps' },
+            ]}
+            onChange={setSampleFps}
+          />
+        </div>
+
+        <div className="group">
+          {report && selected !== null ? (
+            <Toggle pressed={showHeatmap} title="Mark where the selected stretch flashes" onChange={setShowHeatmap}>
+              map
+            </Toggle>
+          ) : null}
+          {report ? (
+            <>
+              <button
+                type="button"
+                className="key"
+                data-testid="export-json"
+                onClick={() => downloadText(reportToJson(report), exportFileName(report.fileName, 'json'), 'application/json')}
+              >
+                save json
+              </button>
+              <button
+                type="button"
+                className="key"
+                data-testid="export-html"
+                onClick={() => downloadText(reportToHtml(report), exportFileName(report.fileName, 'html'), 'text/html')}
+              >
+                save report
+              </button>
+            </>
+          ) : null}
+          {scanning ? (
+            <button type="button" className="button" data-testid="cancel-scan" onClick={cancelScan}>
+              Stop
+            </button>
+          ) : (
+            <button type="button" className="button button--solid" data-testid="start-scan" disabled={!loaded} onClick={() => void startScan()}>
+              {report ? 'Check again' : 'Check video'}
+            </button>
+          )}
+        </div>
+
+        <div
+          className="progress"
+          role="progressbar"
+          aria-label="Check progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(fraction * 100)}
+          hidden={!scanning}
+        >
+          <span style={{ width: `${(fraction * 100).toFixed(1)}%` }} />
+        </div>
       </div>
 
       {loaded ? <video ref={scanRef} className="scan-video" src={loaded.url} muted playsInline preload="auto" aria-hidden="true" /> : null}
-    </div>
-  );
-}
-
-function Kpi({ label, value, sub, small }: { label: string; value: string; sub?: string; small?: boolean }) {
-  return (
-    <div className="kpi">
-      <span className="kpi__label">{label}</span>
-      <span className={`kpi__value ${small ? 'kpi__value--small' : ''}`}>{value}</span>
-      {sub ? <span className="kpi__sub">{sub}</span> : null}
     </div>
   );
 }

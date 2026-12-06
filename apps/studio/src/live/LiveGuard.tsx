@@ -1,52 +1,52 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { SYNTHETIC_SCENARIOS, type MitigationMode, type Preset } from '@safeview/web-engine';
-import { Chip, Control, Segmented, Switch } from '../components/Segmented';
+import { SYNTHETIC_SCENARIOS, type MitigationMode, type SyntheticScenarioId } from '@safeview/web-engine';
+import { FlashGate } from '../components/FlashGate';
+import { Segmented, Toggle } from '../components/Segmented';
+import type { Theme } from '../components/useTheme';
 import { createCore } from '../lib/core';
-import {
-  LOOKAHEAD_MAX,
-  LOOKAHEAD_MIN,
-  LOOKAHEAD_STEP,
-  MODE_LABELS,
-  MODE_ORDER,
-  PRESET_LABELS,
-  formatRate,
-  formatReadout,
-  levelLabel,
-  levelTone,
-} from '../lib/format';
-import { DEFAULT_LIVE_SETTINGS, LiveEngine, type LiveSettings, type LiveSnapshot, type PlaybackSpeed } from '../lib/liveEngine';
-import { STUDIO_SCENARIOS, expectedHazard, studioScenario } from '../lib/scenarios';
-import { TelemetryStrip } from './TelemetryStrip';
+import { LOOKAHEAD_MAX, LOOKAHEAD_MIN, LOOKAHEAD_STEP, MODE_ORDER, formatRate, formatReadout, levelLabel } from '../lib/format';
+import { DEFAULT_LIVE_SETTINGS, LiveEngine, type LiveSettings, type LiveSnapshot } from '../lib/liveEngine';
+import { STUDIO_SCENARIOS } from '../lib/scenarios';
+import { AsciiField } from './AsciiField';
+import { Trace } from './Trace';
 
-type ViewMode = 'side' | 'wipe';
 type EngineState = 'loading' | 'ready' | 'error';
-type FlashWarning = { kind: 'demo' } | { kind: 'reveal' } | null;
+/** What the viewer is being asked before anything flashes; `then` is applied if they agree. */
+type Gate = { kind: 'demo' } | { kind: 'reveal'; then: 'show-raw' | 'guard-off' } | null;
 
-const SNAPSHOT_MS = 100;
+const SNAPSHOT_MS = 50;
 
-/** Crisp 10-cell ASCII meter bar: `████████░░` scaled against `max`. */
-function asciiBar(value: number, max = 10, width = 10): string {
-  const filled = Math.max(0, Math.min(width, Math.round((value / max) * width)));
-  return '█'.repeat(filled) + '░'.repeat(width - filled);
-}
+const SCENARIO_NAMES: Record<SyntheticScenarioId, string> = {
+  'strobe-8hz': 'strobe',
+  'red-8hz': 'red',
+  'sine-10hz': 'sine',
+  'localized-30': 'corner',
+  'pan-clean': 'pan',
+  'slow-pulse': 'pulse',
+};
+
+const MODE_NAMES: Record<MitigationMode, string> = {
+  'smart-damp': 'damp',
+  'soft-dim': 'dim',
+  blackout: 'blackout',
+  passthrough: 'off',
+};
 
 interface LiveGuardProps {
-  /** Pauses the render loop while the tab is hidden (state is kept). */
   active: boolean;
+  theme: Theme;
 }
 
-export function LiveGuard({ active }: LiveGuardProps) {
+export function LiveGuard({ active, theme }: LiveGuardProps) {
   const rawCanvasRef = useRef<HTMLCanvasElement>(null);
   const outCanvasRef = useRef<HTMLCanvasElement>(null);
+  const fieldCanvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<LiveEngine | null>(null);
-  const modalPrimaryRef = useRef<HTMLButtonElement>(null);
+  const fieldRef = useRef<AsciiField | null>(null);
+  const pixelsRef = useRef(false);
 
-  // Always start paused so flashing scenarios never autoplay without explicit consent.
-  const [settings, setSettings] = useState<LiveSettings>(() => ({
-    ...DEFAULT_LIVE_SETTINGS,
-    playing: false,
-  }));
+  const [settings, setSettings] = useState<LiveSettings>(() => ({ ...DEFAULT_LIVE_SETTINGS, playing: false }));
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -54,17 +54,48 @@ export function LiveGuard({ active }: LiveGuardProps) {
   const [forceCanvas2D, setForceCanvas2D] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
-  const [view, setView] = useState<ViewMode>('side');
-  const [wipe, setWipe] = useState(0.5);
+  const [started, setStarted] = useState(false);
+  const [rawAllowed, setRawAllowed] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const [acknowledgedDemo, setAcknowledgedDemo] = useState(false);
-  const [acknowledgedRaw, setAcknowledgedRaw] = useState(false);
-  const [warning, setWarning] = useState<FlashWarning>(null);
-  const [tuningOpen, setTuningOpen] = useState(false);
+  const [gate, setGate] = useState<Gate>(null);
+  const [split, setSplit] = useState(0.5);
+  const [pixels, setPixels] = useState(false);
+  const [map, setMap] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [audioOn, setAudioOn] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
+  pixelsRef.current = pixels;
 
-  // Engine lifecycle: two independent WASM cores (guard + closed-loop proof).
+  // The character stage.
+  useEffect(() => {
+    const canvas = fieldCanvasRef.current;
+    if (!canvas) return;
+    const field = new AsciiField(canvas);
+    fieldRef.current = field;
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => field.resize()) : null;
+    observer?.observe(canvas);
+    void document.fonts?.ready.then(() => field.resize());
+    return () => {
+      observer?.disconnect();
+      field.dispose();
+      fieldRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    fieldRef.current?.setTheme(theme === 'light');
+  }, [theme]);
+
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!field) return;
+    field.mode = started ? 'video' : 'idle';
+    field.split = revealed ? split : null;
+    field.heat = map && !pixels ? (snapshot?.heat ?? null) : null;
+    field.paint();
+  }, [started, revealed, split, map, pixels, snapshot]);
+
+  // The guard pipeline.
   useEffect(() => {
     let cancelled = false;
     let engine: LiveEngine | null = null;
@@ -73,13 +104,18 @@ export function LiveGuard({ active }: LiveGuardProps) {
         const preset = settingsRef.current.preset;
         const [guardCore, proofCore] = await Promise.all([createCore(preset), createCore(preset)]);
         if (cancelled || !rawCanvasRef.current || !outCanvasRef.current) return;
+        const rawCanvas = rawCanvasRef.current;
         engine = new LiveEngine({
-          rawCanvas: rawCanvasRef.current,
+          rawCanvas,
           outputCanvas: outCanvasRef.current,
           guardCore,
           proofCore,
           settings: settingsRef.current,
           preferWebGL: !forceCanvas2D,
+          rawVisible: false,
+          onOutputRendered: (output) => {
+            if (!pixelsRef.current) fieldRef.current?.frame(output, rawCanvas);
+          },
         });
         if (engine.guard.renderer.backend === 'none') {
           engine.dispose();
@@ -88,7 +124,7 @@ export function LiveGuard({ active }: LiveGuardProps) {
             setForceCanvas2D(true);
             return;
           }
-          throw new Error('Output renderer unavailable (WebGL2 and 2D context creation failed)');
+          throw new Error('This browser cannot draw the guarded video.');
         }
         engineRef.current = engine;
         setEngineState('ready');
@@ -107,7 +143,7 @@ export function LiveGuard({ active }: LiveGuardProps) {
   }, [forceCanvas2D]);
 
   useEffect(() => {
-    if (!active) setWarning(null);
+    if (!active) setGate(null);
     const engine = engineRef.current;
     if (!engine || engineState !== 'ready') return;
     if (active) engine.start();
@@ -124,70 +160,71 @@ export function LiveGuard({ active }: LiveGuardProps) {
     return () => window.clearInterval(id);
   }, [engineState, active]);
 
+  // Raw pixels only ever reach a canvas after the viewer has agreed to see them.
   useEffect(() => {
-    if (!warning) return;
-    modalPrimaryRef.current?.focus();
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setWarning(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [warning]);
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setRawVisible(revealed);
+    if (revealed && rawCanvasRef.current) fieldRef.current?.sampleRaw(rawCanvasRef.current);
+  }, [revealed, engineState]);
 
   const update = useCallback((partial: Partial<LiveSettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
-    engineRef.current?.update(partial);
     const engine = engineRef.current;
-    if (engine) setSnapshot(engine.snapshot());
+    if (!engine) return;
+    engine.update(partial);
+    setSnapshot(engine.snapshot());
   }, []);
 
-  const requestPlayToggle = useCallback(() => {
-    if (settingsRef.current.playing) {
-      update({ playing: false });
-      return;
-    }
-    if (!acknowledgedDemo) {
-      setWarning({ kind: 'demo' });
-      return;
-    }
-    update({ playing: true });
-  }, [acknowledgedDemo, update]);
+  const togglePlay = useCallback(() => {
+    if (settingsRef.current.playing) update({ playing: false });
+    else if (!started) setGate({ kind: 'demo' });
+    else update({ playing: true });
+  }, [started, update]);
 
-  const requestRevealToggle = useCallback(() => {
-    if (revealed) {
-      setRevealed(false);
-      return;
-    }
-    if (!acknowledgedRaw) {
-      setWarning({ kind: 'reveal' });
-      return;
-    }
-    setRevealed(true);
-  }, [revealed, acknowledgedRaw]);
+  const toggleRaw = useCallback(() => {
+    if (revealed) setRevealed(false);
+    else if (!rawAllowed) setGate({ kind: 'reveal', then: 'show-raw' });
+    else setRevealed(true);
+  }, [revealed, rawAllowed]);
 
-  const confirmDemoSafe = useCallback(() => {
-    setAcknowledgedDemo(true);
-    setRevealed(false);
-    setWarning(null);
+  const chooseScenario = useCallback(
+    (scenario: SyntheticScenarioId) => {
+      fieldRef.current?.clear();
+      update(started ? { scenario, playing: true } : { scenario });
+    },
+    [started, update],
+  );
+
+  const chooseMode = useCallback(
+    (mode: MitigationMode) => {
+      // With the guard off the "guarded" side is the raw video, so it needs the same consent.
+      if (mode === 'passthrough' && !rawAllowed) setGate({ kind: 'reveal', then: 'guard-off' });
+      else update({ mode });
+    },
+    [rawAllowed, update],
+  );
+
+  const startGuardedOnly = useCallback(() => {
+    setGate(null);
+    setStarted(true);
     update({ playing: true });
   }, [update]);
 
-  const confirmDemoWithRaw = useCallback(() => {
-    setAcknowledgedDemo(true);
-    setAcknowledgedRaw(true);
+  const acceptRaw = useCallback(() => {
+    const current = gate;
+    setGate(null);
+    setRawAllowed(true);
+    if (current?.kind === 'reveal' && current.then === 'guard-off') {
+      update({ mode: 'passthrough' });
+      return;
+    }
     setRevealed(true);
-    setWarning(null);
-    update({ playing: true });
-  }, [update]);
-
-  const confirmRevealRaw = useCallback(() => {
-    setAcknowledgedRaw(true);
-    setRevealed(true);
-    setWarning(null);
-  }, []);
+    if (current?.kind === 'demo') {
+      setStarted(true);
+      update({ playing: true });
+    }
+  }, [gate, update]);
 
   const toggleAudio = useCallback(async (on: boolean) => {
     const engine = engineRef.current;
@@ -202,503 +239,285 @@ export function LiveGuard({ active }: LiveGuardProps) {
       await engine.enableAudio();
       setAudioOn(true);
     } catch (err) {
-      setAudioError(err instanceof Error ? err.message : 'Audio unavailable');
+      setAudioError(err instanceof Error ? err.message : 'Sound is unavailable.');
       engine.disableAudio();
       setAudioOn(false);
     }
   }, []);
 
-  const setWipeFromClientX = useCallback((clientX: number) => {
+  // Space plays and pauses, 1–6 pick a scenario, Escape hides the raw video at once.
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || gate) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (event.key === 'Escape') {
+        setRevealed(false);
+        return;
+      }
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A' || tag === 'VIDEO') return;
+      if (event.key === ' ') {
+        event.preventDefault();
+        togglePlay();
+      } else if (/^[1-6]$/.test(event.key)) {
+        chooseScenario(STUDIO_SCENARIOS[Number(event.key) - 1].id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, gate, togglePlay, chooseScenario]);
+
+  const fractionAt = (clientX: number): number | null => {
     const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    setWipe(Math.min(0.98, Math.max(0.02, (clientX - rect.left) / rect.width)));
-  }, []);
-  const onWipePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    setWipeFromClientX(event.clientX);
+    if (!rect || rect.width <= 0) return null;
+    return (clientX - rect.left) / rect.width;
   };
-  const onWipePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.buttons & 1) setWipeFromClientX(event.clientX);
+  const onStagePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (started) return;
+    const fraction = fractionAt(event.clientX);
+    if (fraction !== null) fieldRef.current?.setPointer(fraction);
   };
-  const onWipeKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const delta = event.key === 'ArrowLeft' ? -0.05 : event.key === 'ArrowRight' ? 0.05 : 0;
-    if (event.key === 'Home') setWipe(0.02);
-    else if (event.key === 'End') setWipe(0.98);
-    else if (delta) setWipe((w) => Math.min(0.98, Math.max(0.02, w + delta)));
+  const dragSplit = (event: PointerEvent<HTMLDivElement>) => {
+    const fraction = fractionAt(event.clientX);
+    if (fraction !== null) setSplit(Math.min(0.96, Math.max(0.04, fraction)));
+  };
+  const onSplitKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const delta = event.key === 'ArrowLeft' ? -0.04 : event.key === 'ArrowRight' ? 0.04 : 0;
+    if (event.key === 'Home') setSplit(0.04);
+    else if (event.key === 'End') setSplit(0.96);
+    else if (delta) setSplit((s) => Math.min(0.96, Math.max(0.04, s + delta)));
     else return;
     event.preventDefault();
   };
 
-  const scenario = studioScenario(settings.scenario);
-  const engineScenario = SYNTHETIC_SCENARIOS[settings.scenario];
-  const hazardExpected = expectedHazard(settings.scenario, settings.speed);
-  const unguarded = settings.mode === 'passthrough';
-  const rawVeiled = !revealed;
-  const outVeiled = !revealed && unguarded;
+  const scenario = SYNTHETIC_SCENARIOS[settings.scenario];
   const raw = snapshot?.raw;
   const guarded = snapshot?.guarded;
-  const proofStatus = snapshot?.proofStatus ?? 'warming';
-  const proofLive = proofStatus === 'live';
-  const idlePaused = !settings.playing && !proofLive && proofStatus !== 'unavailable';
-  const guardedTone = proofLive
-    ? levelTone(guarded?.hazardLevel ?? 0)
-    : proofStatus === 'unavailable'
-      ? 'hazard'
-      : proofStatus === 'stale'
-        ? 'ramp'
-        : 'neutral';
-  const guardedLabel = proofLive
-    ? levelLabel(guarded?.hazardLevel ?? 0)
-    : idlePaused
-      ? 'STANDBY'
-      : proofStatus === 'unavailable'
-        ? 'ERR'
-        : proofStatus === 'stale'
-          ? 'STALE'
-          : 'WARM';
-  const guardedSummary = proofLive
-    ? formatReadout('Guarded', guarded?.rate ?? 0, guarded?.hazardLevel ?? 0)
-    : idlePaused
-      ? 'Guarded: ready'
-      : proofStatus === 'unavailable'
-        ? 'Guarded: unavailable'
-        : proofStatus === 'stale'
-          ? 'Guarded: stale'
-          : 'Guarded: warming up';
-  const wipeMode = view === 'wipe';
-  const lookaheadNote = `+${settings.lookaheadMs}MS`;
-  const showStartOverlay = engineState === 'ready' && !settings.playing && !acknowledgedDemo && !outVeiled;
+  const proofLive = snapshot?.proofStatus === 'live';
+  const rawLevel = levelLabel(raw?.hazardLevel ?? 0);
+  const outLevel = levelLabel(guarded?.hazardLevel ?? 0);
+  const ready = engineState === 'ready';
 
   return (
-    <div className="live" data-testid="live-workspace">
-      <div className="frame">
-        <div className="scenario-grid" role="group" aria-label="Scenario picker">
-          {STUDIO_SCENARIOS.map((s, idx) => {
-            const activeScenario = s.id === settings.scenario;
-            const hazard = expectedHazard(s.id, settings.speed);
-            return (
-              <button
-                key={s.id}
-                type="button"
-                className="pill"
-                aria-pressed={activeScenario}
-                data-scenario={s.id}
-                title={s.note}
-                onClick={() => update({ scenario: s.id })}
-              >
-                <span className="pill__num">{String(idx + 1).padStart(2, '0')}</span>
-                <span className="pill__label">{s.label}</span>
-                <span className="pill__flag" aria-hidden="true">
-                  {hazard ? '[!]' : '[·]'}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+    <div className="live" data-testid="live-workspace" data-engine={engineState}>
+      <div
+        ref={stageRef}
+        className="stage"
+        data-testid="stage"
+        data-pixels={pixels}
+        data-raw={revealed}
+        onPointerMove={onStagePointerMove}
+      >
+        <canvas ref={fieldCanvasRef} className="stage__field" aria-label="Guarded video, drawn in characters" />
+        <canvas
+          key={forceCanvas2D ? 'out-2d' : 'out-gl'}
+          ref={outCanvasRef}
+          className="stage__pixels"
+          aria-label="Guarded video"
+        />
+        <canvas
+          ref={rawCanvasRef}
+          className="stage__pixels stage__pixels--raw"
+          style={{ clipPath: `inset(0 ${((1 - split) * 100).toFixed(2)}% 0 0)` }}
+          aria-label="Unprotected video"
+        />
 
-        <div className="meta-bar" data-testid="scenario-note">
-          <span className="meta-bar__spec">
-            {scenario.label.toUpperCase()} ·{' '}
-            {scenario.expect === 'rate-dependent'
-              ? `EXPECTED @ ${settings.speed}×: ${hazardExpected ? 'HAZARD' : 'CLEAN'}`
-              : `EXPECTED: ${hazardExpected ? 'HAZARD' : 'CLEAN'}`}
-          </span>
-          <div className="meta-bar__end">
-            {scenario.id === 'slow-pulse' ? (
-              <Segmented<PlaybackSpeed>
-                label="Quick playback speed"
-                size="sm"
-                value={settings.speed}
-                options={[
-                  { value: 1, label: '1×' },
-                  { value: 2, label: '2×' },
-                ]}
-                onChange={(speed) => update({ speed })}
-              />
-            ) : null}
-            <span className="meta-bar__tag">{lookaheadNote} · 48×27 · WASM</span>
-          </div>
-        </div>
-
-        <div
-          ref={stageRef}
-          className={`stage ${wipeMode ? 'stage--wipe' : 'stage--side'}`}
-          data-testid="stage"
-          data-view={view}
-        >
-          <figure
-            className="panel panel--raw"
-            style={wipeMode ? { clipPath: `inset(0 ${((1 - wipe) * 100).toFixed(2)}% 0 0)` } : undefined}
-          >
-            <figcaption className="panel__bar">
-              <span className="panel__title">01 // RAW</span>
-              <span className="panel__meta">INPUT</span>
-            </figcaption>
-            <div className="panel__screen">
-              <canvas ref={rawCanvasRef} className="panel__canvas" aria-label="Raw synthetic source" />
-              {rawVeiled ? (
-                <div className="veil veil--dither" data-testid="raw-veil">
-                  <div className="ascii-box">
-                    <pre className="ascii-art" aria-hidden="true">
-                      {'░░▒▒▓▓▒▒░░\n[!] SHIELDED'}
-                    </pre>
-                    <button type="button" className="btn btn--sm btn--veil" onClick={requestRevealToggle}>
-                      SHOW RAW
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-            <footer className="readout" data-testid="raw-readout">
-              <span className="readout__value">{formatRate(raw?.rate ?? 0)}</span>
-              <span className="readout__unit">/s</span>
-              <span className="readout__meter" aria-hidden="true">
-                [{asciiBar(raw?.rate ?? 0)}]
-              </span>
-              <Chip tone={levelTone(raw?.hazardLevel ?? 0)}>{levelLabel(raw?.hazardLevel ?? 0)}</Chip>
-              <span className="readout__peak">PK {formatRate(snapshot?.peakRaw ?? 0)}</span>
-            </footer>
-          </figure>
-
-          <figure className="panel panel--out">
-            <figcaption className="panel__bar">
-              <span className="panel__title">02 // GUARDED</span>
-              <span className="panel__meta">
-                {MODE_LABELS[settings.mode]} · {lookaheadNote}
-              </span>
-            </figcaption>
-            <div className="panel__screen">
-              <canvas
-                key={forceCanvas2D ? 'out-2d' : 'out-gl'}
-                ref={outCanvasRef}
-                className="panel__canvas"
-                aria-label="SafeView guarded output"
-              />
-              {showStartOverlay ? (
-                <div className="veil veil--standby" data-testid="start-overlay">
-                  <div className="ascii-box">
-                    <pre className="ascii-art" aria-hidden="true">
-                      {'▁█▁█▁█  ──▶  ▄▄▄▄▄▄'}
-                    </pre>
-                    <button
-                      type="button"
-                      className="btn btn--primary"
-                      data-testid="start-demo"
-                      onClick={requestPlayToggle}
-                    >
-                      ▶ START DEMO
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {outVeiled ? (
-                <div className="veil veil--dither" data-testid="out-veil">
-                  <div className="ascii-box">
-                    <pre className="ascii-art" aria-hidden="true">
-                      {'[!] GUARD OFF'}
-                    </pre>
-                    <button type="button" className="btn btn--sm btn--veil" onClick={requestRevealToggle}>
-                      SHOW ANYWAY
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {engineState === 'loading' ? <div className="screen-note">LOADING WASM...</div> : null}
-              {engineState === 'error' ? (
-                <div className="screen-note screen-note--error" role="alert">
-                  ERR: {error}
-                </div>
-              ) : null}
-            </div>
-            <footer className="readout" data-testid="guarded-readout">
-              <span className="readout__value">{proofLive ? formatRate(guarded?.rate ?? 0) : '—'}</span>
-              <span className="readout__unit">/s</span>
-              <span className="readout__meter" aria-hidden="true">
-                [{proofLive ? asciiBar(guarded?.rate ?? 0) : '··········'}]
-              </span>
-              <Chip tone={guardedTone}>{guardedLabel}</Chip>
-              <span className="readout__peak">PK {proofLive ? formatRate(snapshot?.peakGuarded ?? 0) : '—'}</span>
-            </footer>
-          </figure>
-
-          {wipeMode ? (
+        {revealed ? (
+          <>
+            <span className="tag tag--left" data-testid="raw-tag">
+              unprotected
+            </span>
+            <span className="tag tag--right">guarded</span>
             <div
-              className="wipe-handle"
+              className="divider"
               role="slider"
               tabIndex={0}
-              aria-label="Split position"
+              aria-label="Split between unprotected and guarded video"
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={Math.round(wipe * 100)}
-              style={{ left: `${wipe * 100}%` }}
-              onPointerDown={onWipePointerDown}
-              onPointerMove={onWipePointerMove}
-              onKeyDown={onWipeKey}
-            >
-              <span className="wipe-handle__grip" aria-hidden="true" />
-            </div>
-          ) : null}
-        </div>
-
-        <div className="proof" data-testid="proof">
-          <p className="proof__line">
-            <span className="proof__side" data-testid="proof-raw">
-              {formatReadout('Raw', raw?.rate ?? 0, raw?.hazardLevel ?? 0)}
-            </span>
-            <span className="proof__arrow" aria-hidden="true">
-              ──▶
-            </span>
-            <span className="proof__side" data-testid="proof-guarded">
-              {guardedSummary}
-            </span>
-          </p>
-          <Chip tone={snapshot?.badge.tone ?? 'neutral'} testId="guard-badge">
-            {snapshot?.badge.label ?? 'LOADING'}
-          </Chip>
-        </div>
-
-        <section className="toolbar" aria-label="Guard controls">
-          <div className="toolbar__row">
-            <div className="transport">
-              <button
-                type="button"
-                className="btn btn--primary btn--icon"
-                aria-label={settings.playing ? 'Pause' : 'Play'}
-                data-testid="play-toggle"
-                onClick={requestPlayToggle}
-              >
-                {settings.playing ? '‖' : '▶'}
-              </button>
-              <button
-                type="button"
-                className="btn btn--icon"
-                aria-label="Restart scenario"
-                title="Restart"
-                onClick={() => engineRef.current?.restart()}
-              >
-                ↺
-              </button>
-              <BurstMap scenarioId={settings.scenario} time={snapshot?.displayedMediaSec ?? 0} />
-              <span className="transport__time">
-                {(snapshot?.displayedMediaSec ?? 0).toFixed(1)}S
-              </span>
-            </div>
-
-            <Segmented<MitigationMode>
-              label="Mitigation mode"
-              testId="mode"
-              value={settings.mode}
-              options={MODE_ORDER.map((mode) => ({ value: mode, label: MODE_LABELS[mode] }))}
-              onChange={(mode) => update({ mode })}
+              aria-valuenow={Math.round(split * 100)}
+              style={{ left: `${split * 100}%` }}
+              onPointerDown={(event) => {
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+                dragSplit(event);
+              }}
+              onPointerMove={(event) => {
+                if (event.buttons & 1) dragSplit(event);
+              }}
+              onKeyDown={onSplitKey}
             />
+          </>
+        ) : null}
 
-            <div className="toolbar__actions">
-              <Switch
-                label="HEATMAP"
-                testId="heatmap-toggle"
-                checked={settings.heatmap}
-                onChange={(heatmap) => update({ heatmap })}
-              />
-              <Segmented<ViewMode>
-                label="Split view"
-                testId="view"
-                size="sm"
-                value={view}
-                options={[
-                  { value: 'side', label: 'SPLIT' },
-                  { value: 'wipe', label: 'WIPE' },
-                ]}
-                onChange={setView}
-              />
-              <button
-                type="button"
-                className="btn btn--sm"
-                aria-pressed={revealed}
-                data-testid="reveal-toggle"
-                onClick={requestRevealToggle}
-              >
-                {revealed ? 'HIDE RAW' : 'SHOW RAW'}
-              </button>
-              <button
-                type="button"
-                className="btn btn--sm"
-                aria-expanded={tuningOpen}
-                data-testid="tuning-toggle"
-                onClick={() => setTuningOpen((o) => !o)}
-              >
-                {tuningOpen ? '[-] TUNE' : '[+] TUNE'}
-              </button>
-            </div>
+        {!started ? (
+          <div className="intro" data-testid="intro">
+            <h1 className="intro__line">
+              Flashing video in.
+              <br />
+              Steady video out.
+            </h1>
+            <button type="button" className="button button--solid" data-testid="start-demo" disabled={!ready} onClick={togglePlay}>
+              Play the demo
+            </button>
           </div>
+        ) : null}
 
-          {tuningOpen ? (
-            <div className="toolbar__tray" data-testid="tuning-tray">
-              <Control label="PRESET">
-                <Segmented<Preset>
-                  label="Sensitivity preset"
-                  testId="preset"
-                  size="sm"
-                  value={settings.preset}
-                  options={[
-                    { value: 'standard', label: PRESET_LABELS.standard },
-                    { value: 'strict', label: PRESET_LABELS.strict },
-                  ]}
-                  onChange={(preset) => update({ preset })}
-                />
-              </Control>
-
-              <Control label="SPEED">
-                <Segmented<PlaybackSpeed>
-                  label="Playback speed"
-                  testId="speed"
-                  size="sm"
-                  value={settings.speed}
-                  options={[
-                    { value: 1, label: '1×' },
-                    { value: 2, label: '2×' },
-                  ]}
-                  onChange={(speed) => update({ speed })}
-                />
-              </Control>
-
-              <Control label="LOOKAHEAD" hint={`${settings.lookaheadMs}MS`} className="control--wide">
-                <input
-                  type="range"
-                  className="range"
-                  aria-label="Lookahead (ms)"
-                  data-testid="lookahead"
-                  min={LOOKAHEAD_MIN}
-                  max={LOOKAHEAD_MAX}
-                  step={LOOKAHEAD_STEP}
-                  value={settings.lookaheadMs}
-                  onChange={(event) => update({ lookaheadMs: Number(event.currentTarget.value) })}
-                />
-              </Control>
-
-              <Control label="AUDIO">
-                <Switch
-                  label="CLICKS"
-                  testId="audio-toggle"
-                  checked={audioOn}
-                  disabled={engineState !== 'ready'}
-                  onChange={(on) => void toggleAudio(on)}
-                />
-                {audioError ? <p className="control__error">{audioError}</p> : null}
-              </Control>
-            </div>
-          ) : null}
-        </section>
+        {engineState === 'error' ? (
+          <p className="stage__error" role="alert">
+            {error}
+          </p>
+        ) : null}
       </div>
 
-      <TelemetryStrip snapshot={snapshot} />
-
-      {warning ? (
-        <div
-          className="modal-backdrop"
-          data-testid="flash-warning-backdrop"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setWarning(null);
-          }}
-        >
-          <div
-            className="modal"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="flash-warning-title"
-            aria-describedby="flash-warning-desc"
-            data-testid="flash-warning"
-          >
-            <div className="modal__head">
-              <span>[!] WARNING</span>
-              <span>ESC</span>
-            </div>
-            <div className="modal__content">
-              <h2 id="flash-warning-title" className="modal__title">
-                FLASHING LIGHTS
-              </h2>
-              <p id="flash-warning-desc" className="modal__body">
-                {warning.kind === 'demo'
-                  ? 'Rapid strobes up to 10 Hz. Continue?'
-                  : `Unmitigated flashing${engineScenario.flashHz > 0 ? ` (${engineScenario.flashHz} Hz)` : ''}. Show anyway?`}
-              </p>
-              <div className="modal__actions">
-                {warning.kind === 'demo' ? (
-                  <>
-                    <button
-                      ref={modalPrimaryRef}
-                      type="button"
-                      className="btn btn--primary"
-                      data-testid="warning-continue-safe"
-                      onClick={confirmDemoSafe}
-                    >
-                      &gt; CONTINUE :: HIDE RAW STROBE
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      data-testid="warning-continue-raw"
-                      onClick={confirmDemoWithRaw}
-                    >
-                      &gt; CONTINUE :: SHOW BOTH
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--ghost"
-                      data-testid="warning-cancel"
-                      onClick={() => setWarning(null)}
-                    >
-                      CANCEL
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      ref={modalPrimaryRef}
-                      type="button"
-                      className="btn btn--primary"
-                      data-testid="warning-continue-raw"
-                      onClick={confirmRevealRaw}
-                    >
-                      &gt; CONTINUE :: SHOW RAW
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn--ghost"
-                      data-testid="warning-cancel"
-                      onClick={() => setWarning(null)}
-                    >
-                      CANCEL
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
+      <div className="meter" aria-label="Flashes per second, measured">
+        <div className="meter__row" data-testid="raw-readout" data-level={rawLevel}>
+          <span className="meter__value" data-testid="proof-raw" title={formatReadout('In', raw?.rate ?? 0, raw?.hazardLevel ?? 0)}>
+            {formatRate(raw?.rate ?? 0)}
+          </span>
+          <span className="meter__label">
+            in<i>flashes/s</i>
+          </span>
+          <Trace values={snapshot?.series.rawLuma} theme={theme} />
+          <span className="meter__state">{started ? rawLevel.toLowerCase() : ''}</span>
         </div>
+        <div className="meter__row" data-testid="guarded-readout" data-level={proofLive ? outLevel : 'SAFE'}>
+          <span className="meter__value" data-testid="proof-guarded">
+            {proofLive ? formatRate(guarded?.rate ?? 0) : '—'}
+          </span>
+          <span className="meter__label">
+            out<i>flashes/s</i>
+          </span>
+          <Trace values={snapshot?.series.outLuma} theme={theme} />
+          <span className="meter__state" data-testid="guard-state">
+            {proofLive ? outLevel.toLowerCase() : ''}
+          </span>
+        </div>
+      </div>
+
+      <div className="deck" aria-label="Demo controls">
+        <div className="group" role="group" aria-label="Test video" data-testid="scenarios">
+          {STUDIO_SCENARIOS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className="key"
+              aria-pressed={s.id === settings.scenario}
+              data-scenario={s.id}
+              title={s.label}
+              onClick={() => chooseScenario(s.id)}
+            >
+              {SCENARIO_NAMES[s.id]}
+            </button>
+          ))}
+          {settings.scenario === 'slow-pulse' ? (
+            <Toggle
+              pressed={settings.speed === 2}
+              testId="speed"
+              title="Play at double speed: 2.2 flashes a second becomes 4.4"
+              onChange={(fast) => update({ speed: fast ? 2 : 1 })}
+            >
+              2×
+            </Toggle>
+          ) : null}
+        </div>
+
+        <div className="group">
+          <button
+            type="button"
+            className="key key--icon"
+            aria-label={settings.playing ? 'Pause' : 'Play'}
+            data-testid="play-toggle"
+            disabled={!ready}
+            onClick={togglePlay}
+          >
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              {settings.playing ? <path d="M2 1h3v10H2zM7 1h3v10H7z" /> : <path d="M2 1l9 5-9 5z" />}
+            </svg>
+          </button>
+          <button type="button" className="key" disabled={!started} onClick={() => engineRef.current?.restart()}>
+            restart
+          </button>
+        </div>
+
+        <Segmented<MitigationMode>
+          label="How the guard removes flashing"
+          testId="mode"
+          value={settings.mode}
+          options={MODE_ORDER.map((mode) => ({ value: mode, label: MODE_NAMES[mode] }))}
+          onChange={chooseMode}
+        />
+
+        <div className="group">
+          <Toggle pressed={revealed} testId="raw-toggle" title="Show the unprotected video beside the guarded one" onChange={toggleRaw}>
+            compare
+          </Toggle>
+          <Toggle
+            pressed={map && !pixels}
+            disabled={pixels}
+            testId="heatmap-toggle"
+            title="Number the parts of the picture that are flashing"
+            onChange={setMap}
+          >
+            map
+          </Toggle>
+          <Toggle pressed={pixels} testId="pixels-toggle" title="Show real pixels instead of characters" onChange={setPixels}>
+            pixels
+          </Toggle>
+          <button
+            type="button"
+            className="key"
+            aria-expanded={moreOpen}
+            aria-controls="live-more"
+            data-testid="more-toggle"
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            {moreOpen ? 'less' : 'more'}
+          </button>
+        </div>
+
+        <div id="live-more" className="deck__more" hidden={!moreOpen} data-testid="more">
+          <Toggle
+            pressed={settings.preset === 'strict'}
+            testId="preset"
+            title="Flag more than 2 flashes a second instead of 3"
+            onChange={(strict) => update({ preset: strict ? 'strict' : 'standard' })}
+          >
+            strict
+          </Toggle>
+          <Toggle pressed={audioOn} testId="audio-toggle" disabled={!ready} title="Click on every flash" onChange={(on) => void toggleAudio(on)}>
+            sound
+          </Toggle>
+          <label className="slider">
+            <span>delay</span>
+            <input
+              type="range"
+              data-testid="lookahead"
+              min={LOOKAHEAD_MIN}
+              max={LOOKAHEAD_MAX}
+              step={LOOKAHEAD_STEP}
+              value={settings.lookaheadMs}
+              onChange={(event) => update({ lookaheadMs: Number(event.currentTarget.value) })}
+            />
+            <output data-testid="lookahead-value">{settings.lookaheadMs} ms</output>
+          </label>
+          {audioError ? (
+            <span className="deck__error" role="alert">
+              {audioError}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {gate ? (
+        <FlashGate
+          kind={gate.kind}
+          flashHz={scenario.flashHz}
+          onSafe={startGuardedOnly}
+          onRaw={acceptRaw}
+          onCancel={() => setGate(null)}
+        />
       ) : null}
     </div>
-  );
-}
-
-/** Monochrome loop bar with burst segments and playhead tick. */
-function BurstMap({ scenarioId, time }: { scenarioId: LiveSettings['scenario']; time: number }) {
-  const s = SYNTHETIC_SCENARIOS[scenarioId];
-  const d = s.durationSec;
-  const flashing = s.flashHz > 0;
-  return (
-    <svg className="burstmap" viewBox="0 0 200 16" preserveAspectRatio="none" role="img" aria-label="Scenario loop map">
-      <rect className="burstmap__track" x="0" y="7" width="200" height="2" />
-      {s.bursts.map(([a, b]) => (
-        <rect
-          key={`${a}-${b}`}
-          className={flashing ? 'burstmap__burst' : 'burstmap__motion'}
-          x={(a / d) * 200}
-          y="4"
-          width={((b - a) / d) * 200}
-          height="8"
-        />
-      ))}
-      <line className="burstmap__head" x1={(time / d) * 200} x2={(time / d) * 200} y1="0" y2="16" vectorEffect="non-scaling-stroke" />
-    </svg>
   );
 }

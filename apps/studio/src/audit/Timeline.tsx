@@ -89,9 +89,9 @@ export function Timeline({
   return (
     <div className="timeline" data-testid="timeline">
       <div className="timeline__labels" aria-hidden="true">
-        <span style={{ height: LUMA_H }}>Luminance</span>
-        <span style={{ height: RATE_H }}>Flashes/s</span>
-        <span style={{ height: RISK_H }}>Risk</span>
+        <span style={{ height: LUMA_H }}>brightness</span>
+        <span style={{ height: RATE_H }}>flashes/s</span>
+        <span style={{ height: RISK_H }}>risk</span>
       </div>
       <div className="timeline__plot">
         <svg
@@ -175,8 +175,7 @@ export function Timeline({
         {hover ? (
           <div className="timeline__tip" style={{ left: `${(hover.x / W) * 100}%` }} aria-hidden="true">
             <span className="mono">{formatTimecode(hover.bin.t0)}</span>
-            <span>Y {hover.bin.filled ? hover.bin.lumaMean.toFixed(2) : '—'}</span>
-            <span>{hover.bin.filled ? formatRate(hover.bin.rateMax) : '—'} fl/s</span>
+                        <span>{hover.bin.filled ? formatRate(hover.bin.rateMax) : '—'}/s</span>
           </div>
         ) : null}
       </div>

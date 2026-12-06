@@ -125,6 +125,7 @@ export class MockContext2D {
   measureText(): { width: number } {
     return { width: 0 };
   }
+  fillText(): void {}
   beginPath(): void {}
   closePath(): void {}
   moveTo(): void {}

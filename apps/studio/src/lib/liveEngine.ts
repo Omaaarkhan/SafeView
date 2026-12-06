@@ -78,6 +78,8 @@ export interface LiveSnapshot {
   badge: Badge;
   telemetry: GuardTelemetry;
   series: TelemetrySeries;
+  /** Time-aligned 48×27 tile hazard intensity (0..255) for the displayed frame. */
+  heat: Uint8Array;
   audio: boolean;
 }
 
@@ -153,6 +155,10 @@ export interface LiveEngineOptions {
   settings?: Partial<LiveSettings>;
   /** Renderer options forwarded to the guard (tests force the 2D path). */
   preferWebGL?: boolean;
+  /** Optional hook invoked immediately after each guarded output frame renders (while WebGL buffer is valid). */
+  onOutputRendered?: (outputCanvas: HTMLCanvasElement) => void;
+  /** When false, rawCanvas stays cleared black so no raw strobe pixels are ever drawn. Defaults to true. */
+  rawVisible?: boolean;
 }
 
 /**
@@ -170,6 +176,8 @@ export class LiveEngine {
   private readonly rawCtx: CanvasRenderingContext2D;
   private readonly outputCanvas: HTMLCanvasElement;
   private readonly proofSampler: GridSampler;
+  private readonly onOutputRendered?: (outputCanvas: HTMLCanvasElement) => void;
+  private rawVisible: boolean;
   private settings: LiveSettings;
 
   private clockMs = 0;
@@ -199,6 +207,8 @@ export class LiveEngine {
   constructor(options: LiveEngineOptions) {
     this.settings = { ...DEFAULT_LIVE_SETTINGS, ...options.settings };
     this.settings.lookaheadMs = clampStudioLookahead(this.settings.lookaheadMs);
+    this.onOutputRendered = options.onOutputRendered;
+    this.rawVisible = options.rawVisible ?? true;
 
     this.source = document.createElement('canvas');
     this.source.width = SOURCE_WIDTH;
@@ -303,6 +313,13 @@ export class LiveEngine {
     this.drawRaw();
   }
 
+  /** Controls whether raw pixels may be drawn onto `rawCanvas` (cleared black when false). */
+  setRawVisible(visible: boolean): void {
+    if (this.rawVisible === visible) return;
+    this.rawVisible = visible;
+    this.drawRaw();
+  }
+
   private isGuardHealthy(): boolean {
     const status = this.guard.status;
     return (
@@ -348,6 +365,11 @@ export class LiveEngine {
       this.proofMetrics = null;
       this.proofStatus = 'unavailable';
     } else if (rendered) {
+      try {
+        this.onOutputRendered?.(this.outputCanvas);
+      } catch {
+        /* decorative post-pass failure must never break closed-loop proof */
+      }
       try {
         const sample = this.proofSampler.sample(this.outputCanvas);
         if (sample) {
@@ -423,6 +445,7 @@ export class LiveEngine {
         rawRate: this.series.rawRate.toArray(),
         outRate: this.series.outRate.toArray(),
       },
+      heat: this.displayed ? new Uint8Array(this.displayed.heat) : new Uint8Array(TILES),
       audio: this.audio !== null,
     };
   }
@@ -528,7 +551,7 @@ export class LiveEngine {
   private drawRaw(): void {
     const ctx = this.rawCtx;
     const entry = this.displayed;
-    if (!entry) {
+    if (!this.rawVisible || !entry) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, SOURCE_WIDTH, SOURCE_HEIGHT);
       return;

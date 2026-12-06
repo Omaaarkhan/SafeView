@@ -44,8 +44,7 @@ beforeEach(async () => {
   await act(async () => {
     root.render(<App />);
   });
-  // Both WASM cores loaded and the engine attached.
-  await waitFor(() => !container.textContent?.includes('LOADING WASM'));
+  await waitFor(() => $('[data-testid="live-workspace"]').dataset.engine === 'ready');
 });
 
 afterEach(async () => {
@@ -53,35 +52,34 @@ afterEach(async () => {
   container.remove();
 });
 
+const gate = () => container.querySelector<HTMLElement>('[data-testid="flash-warning"]');
+const playLabel = () => $('[data-testid="play-toggle"]').getAttribute('aria-label');
+const pressed = (testId: string) => $(`[data-testid="${testId}"]`).getAttribute('aria-pressed');
+
 describe('Studio shell', () => {
-  it('renders both workspaces with Live Guard selected and drawers collapsed by default', () => {
-    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.map((t) => t.querySelector('.tab__label')?.textContent)).toEqual(['Live Guard', 'File Auditor']);
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+  it('opens on the demo with the file checker mounted but hidden', () => {
+    expect($('#tab-live').getAttribute('aria-pressed')).toBe('true');
     expect($('#panel-live').hidden).toBe(false);
     expect($('#panel-audit').hidden).toBe(true);
-    expect($('[data-testid="live-workspace"]')).toBeTruthy();
     expect($('[data-testid="auditor-workspace"]')).toBeTruthy();
-    expect(($('[data-testid="methodology"]') as HTMLDetailsElement).open).toBe(false);
-    expect(($('[data-testid="telemetry"]') as HTMLDetailsElement).open).toBe(false);
-    expect($('[data-testid="methodology"]').textContent).toContain('ITU-R BT.1702-3');
+    expect($('[data-testid="more"]').hidden).toBe(true);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('switches to the File Auditor with its privacy note and disabled scan', async () => {
+  it('switches to the file checker with its privacy note and a disabled check button', async () => {
     await click($('#tab-audit'));
     expect($('#panel-audit').hidden).toBe(false);
     expect($('#panel-live').hidden).toBe(true);
-    expect($('[data-testid="privacy-note"]').textContent).toContain('Files never leave your device');
+    expect($('[data-testid="privacy-note"]').textContent).toContain('never leaves this device');
     expect(($('[data-testid="start-scan"]') as HTMLButtonElement).disabled).toBe(true);
-    expect(buttonIn('audit-fps', '60').getAttribute('aria-pressed')).toBe('true');
+    expect(buttonIn('audit-fps', '60 fps').getAttribute('aria-pressed')).toBe('true');
     await click(buttonIn('audit-fps', '30'));
     expect(buttonIn('audit-fps', '30').getAttribute('aria-pressed')).toBe('true');
-    await click(buttonIn('audit-preset', 'Strict'));
-    expect(buttonIn('audit-preset', 'Strict').getAttribute('aria-pressed')).toBe('true');
+    await click($('[data-testid="audit-preset"]'));
+    expect(pressed('audit-preset')).toBe('true');
   });
 
-  it('rejects non-video files in the auditor', async () => {
+  it('rejects files that are not video', async () => {
     await click($('#tab-audit'));
     const input = $('[data-testid="file-input"]') as HTMLInputElement;
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
@@ -103,7 +101,7 @@ describe('Studio shell', () => {
         hazardLevel: i >= 20 ? 2 : 0,
       });
     }
-    const bins = binTimeline(series, 2, 240); // more bins than samples -> intermediate empty bins
+    const bins = binTimeline(series, 2, 240);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const tlRoot = createRoot(host);
@@ -134,108 +132,107 @@ describe('Studio shell', () => {
   });
 });
 
-describe('Live Guard workspace', () => {
-  it('starts paused and gates playback behind a flashing-lights warning modal', async () => {
-    expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Play');
-    expect(container.querySelector('[data-testid="start-overlay"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="flash-warning"]')).toBeNull();
+describe('Demo', () => {
+  it('starts paused and plays nothing until the flashing warning is answered', async () => {
+    expect(playLabel()).toBe('Play');
+    expect(container.querySelector('[data-testid="intro"]')).not.toBeNull();
+    expect(gate()).toBeNull();
 
-    // Clicking Start demo opens the warning dialog instead of playing immediately.
     await click($('[data-testid="start-demo"]'));
-    const dialog = $('[data-testid="flash-warning"]');
-    expect(dialog.getAttribute('role')).toBe('alertdialog');
-    expect(dialog.textContent).toContain('FLASHING LIGHTS');
-    expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Play');
+    expect(gate()?.getAttribute('role')).toBe('alertdialog');
+    expect(gate()?.textContent).toContain('This demo flashes');
+    expect(gate()?.textContent).toContain('photosensitive epilepsy');
+    expect(playLabel()).toBe('Play');
 
-    // Cancel keeps the demo paused and closes the dialog.
     await click($('[data-testid="warning-cancel"]'));
-    expect(container.querySelector('[data-testid="flash-warning"]')).toBeNull();
-    expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Play');
+    expect(gate()).toBeNull();
+    expect(playLabel()).toBe('Play');
 
-    // Pressing Play opens the warning again; Continue (safe) starts with raw veiled.
     await click($('[data-testid="play-toggle"]'));
     await click($('[data-testid="warning-continue-safe"]'));
-    expect(container.querySelector('[data-testid="flash-warning"]')).toBeNull();
-    expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Pause');
-    expect(container.querySelector('[data-testid="raw-veil"]')).not.toBeNull();
+    expect(gate()).toBeNull();
+    expect(playLabel()).toBe('Pause');
+    expect(container.querySelector('[data-testid="intro"]')).toBeNull();
+    expect($('[data-testid="stage"]').dataset.raw).toBe('false');
+    expect(pressed('raw-toggle')).toBe('false');
   });
 
-  it('warns before revealing unmitigated raw flashing and supports full split-screen opt-in', async () => {
+  it('can start with the unprotected video alongside, and hide it again', async () => {
     await click($('[data-testid="start-demo"]'));
     await click($('[data-testid="warning-continue-raw"]'));
-    expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Pause');
-    expect(container.querySelector('[data-testid="raw-veil"]')).toBeNull();
+    expect(playLabel()).toBe('Pause');
+    expect($('[data-testid="stage"]').dataset.raw).toBe('true');
+    expect(container.querySelector('[role="slider"]')).not.toBeNull();
 
-    // Hiding raw re-veils immediately without re-prompting.
-    await click($('[data-testid="reveal-toggle"]'));
-    expect(container.querySelector('[data-testid="raw-veil"]')).not.toBeNull();
+    await click($('[data-testid="raw-toggle"]'));
+    expect($('[data-testid="stage"]').dataset.raw).toBe('false');
+    // Already agreed once, so it comes back without asking again.
+    await click($('[data-testid="raw-toggle"]'));
+    expect(gate()).toBeNull();
+    expect($('[data-testid="stage"]').dataset.raw).toBe('true');
   });
 
-  it('warns before showing raw flashing when previously continuing in safe mode', async () => {
+  it('asks again before showing unprotected video after a guarded-only start', async () => {
     await click($('[data-testid="play-toggle"]'));
     await click($('[data-testid="warning-continue-safe"]'));
-    expect(container.querySelector('[data-testid="raw-veil"]')).not.toBeNull();
 
-    await click($('[data-testid="reveal-toggle"]'));
-    expect($('[data-testid="flash-warning"]').textContent).toContain('Unmitigated flashing');
+    await click($('[data-testid="raw-toggle"]'));
+    expect(gate()?.textContent).toContain('Show the unprotected video?');
     await click($('[data-testid="warning-cancel"]'));
-    expect(container.querySelector('[data-testid="raw-veil"]')).not.toBeNull();
+    expect($('[data-testid="stage"]').dataset.raw).toBe('false');
 
-    await click($('[data-testid="reveal-toggle"]'));
+    await click($('[data-testid="raw-toggle"]'));
     await click($('[data-testid="warning-continue-raw"]'));
-    expect(container.querySelector('[data-testid="raw-veil"]')).toBeNull();
+    expect($('[data-testid="stage"]').dataset.raw).toBe('true');
   });
 
-  it('shows six scenario pills and switches scenario', async () => {
-    const pills = Array.from(container.querySelectorAll<HTMLButtonElement>('.pill'));
-    expect(pills).toHaveLength(6);
-    expect(container.querySelector('.pill[aria-pressed="true"]')?.getAttribute('data-scenario')).toBe('strobe-8hz');
+  it('treats turning the guard off as showing unprotected video', async () => {
+    await click(buttonIn('mode', 'blackout'));
+    expect(buttonIn('mode', 'blackout').getAttribute('aria-pressed')).toBe('true');
 
-    await click($('[data-scenario="pan-clean"]'));
-    expect($('[data-scenario="pan-clean"]').getAttribute('aria-pressed')).toBe('true');
-    expect($('[data-scenario="strobe-8hz"]').getAttribute('aria-pressed')).toBe('false');
-    expect($('[data-testid="scenario-note"]').textContent).toContain('CHECKERBOARD PAN');
-    expect($('[data-testid="scenario-note"]').textContent).toContain('EXPECTED: CLEAN');
+    await click(buttonIn('mode', 'off'));
+    expect(gate()).not.toBeNull();
+    expect(buttonIn('mode', 'off').getAttribute('aria-pressed')).toBe('false');
+    await click($('[data-testid="warning-cancel"]'));
+    expect(buttonIn('mode', 'blackout').getAttribute('aria-pressed')).toBe('true');
+
+    await click(buttonIn('mode', 'off'));
+    await click($('[data-testid="warning-continue-raw"]'));
+    expect(buttonIn('mode', 'off').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('speed toggle in tuning flips the slow-pulse expectation from clean to hazard', async () => {
+  it('offers six test videos, and double speed only for the slow pulse', async () => {
+    const keys = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-scenario]'));
+    expect(keys.map((k) => k.textContent)).toEqual(['strobe', 'red', 'sine', 'corner', 'pan', 'pulse']);
+    expect(container.querySelector('[data-scenario][aria-pressed="true"]')?.getAttribute('data-scenario')).toBe('strobe-8hz');
+    expect(container.querySelector('[data-testid="speed"]')).toBeNull();
+
     await click($('[data-scenario="slow-pulse"]'));
-    expect($('[data-testid="scenario-note"]').textContent).toContain('EXPECTED @ 1×: CLEAN');
-    await click($('[data-testid="tuning-toggle"]'));
-    await click(buttonIn('speed', '2×'));
-    expect(buttonIn('speed', '2×').getAttribute('aria-pressed')).toBe('true');
-    expect(buttonIn('speed', '1×').getAttribute('aria-pressed')).toBe('false');
-    expect($('[data-testid="scenario-note"]').textContent).toContain('EXPECTED @ 2×: HAZARD');
+    expect($('[data-scenario="slow-pulse"]').getAttribute('aria-pressed')).toBe('true');
+    expect($('[data-scenario="strobe-8hz"]').getAttribute('aria-pressed')).toBe('false');
+    expect(playLabel()).toBe('Play');
+    await click($('[data-testid="speed"]'));
+    expect(pressed('speed')).toBe('true');
   });
 
-  it('mode switching updates the guarded panel and veils it when mitigation is off', async () => {
-    await click(buttonIn('mode', 'Blackout'));
-    expect(buttonIn('mode', 'Blackout').getAttribute('aria-pressed')).toBe('true');
-    expect($('.panel--out .panel__meta').textContent).toContain('Blackout');
-    expect(container.querySelector('[data-testid="out-veil"]')).toBeNull();
-
-    await click(buttonIn('mode', 'Off'));
-    expect($('.panel--out .panel__meta').textContent).toContain('Off');
-    expect(container.querySelector('[data-testid="out-veil"]')).not.toBeNull();
-  });
-
-  it('toggles play/pause after consent, heatmap, split view, and tuning lookahead', async () => {
+  it('toggles pause, the hazard map, pixels, and the extra settings', async () => {
     await click($('[data-testid="play-toggle"]'));
     await click($('[data-testid="warning-continue-safe"]'));
-    expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Pause');
     await click($('[data-testid="play-toggle"]'));
-    expect($('[data-testid="play-toggle"]').getAttribute('aria-label')).toBe('Play');
+    expect(playLabel()).toBe('Play');
+    await click($('[data-testid="play-toggle"]'));
+    expect(gate()).toBeNull();
+    expect(playLabel()).toBe('Pause');
 
-    const heat = $('[data-testid="heatmap-toggle"]');
-    expect(heat.getAttribute('aria-checked')).toBe('false');
-    await click(heat);
-    expect(heat.getAttribute('aria-checked')).toBe('true');
+    await click($('[data-testid="heatmap-toggle"]'));
+    expect(pressed('heatmap-toggle')).toBe('true');
+    await click($('[data-testid="pixels-toggle"]'));
+    expect($('[data-testid="stage"]').dataset.pixels).toBe('true');
 
-    await click(buttonIn('view', 'WIPE'));
-    expect($('[data-testid="stage"]').dataset.view).toBe('wipe');
-    expect(container.querySelector('[role="slider"][aria-label="Split position"]')).not.toBeNull();
-
-    await click($('[data-testid="tuning-toggle"]'));
+    await click($('[data-testid="more-toggle"]'));
+    expect($('[data-testid="more"]').hidden).toBe(false);
+    await click($('[data-testid="preset"]'));
+    expect(pressed('preset')).toBe('true');
     const range = $('[data-testid="lookahead"]') as HTMLInputElement;
     expect(range.min).toBe('250');
     expect(range.max).toBe('600');
@@ -244,14 +241,15 @@ describe('Live Guard workspace', () => {
       setter.call(range, '550');
       range.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(range.value).toBe('550');
-    expect($('.panel--out .panel__meta').textContent).toContain('+550MS');
+    expect($('[data-testid="lookahead-value"]').textContent).toBe('550 ms');
   });
 
-  it('renders the closed-loop proof readout and telemetry strip lanes', async () => {
-    await waitFor(() => /Raw: \d+\.\d flashes\/s/.test($('[data-testid="proof-raw"]').textContent ?? ''));
-    expect($('[data-testid="proof-guarded"]').textContent).toMatch(/^Guarded: (ready|warming up|\d+\.\d flashes\/s \((SAFE|CAUTION|HAZARD)\))$/);
-    expect($('[data-testid="guard-badge"]').textContent).toMatch(/SAFE|RAMPING|FLASH DAMPED|UNGUARDED/);
-    expect(container.querySelectorAll('[data-testid="telemetry"] .lane')).toHaveLength(3);
+  it('measures the guarded output: a hazardous strobe goes in, a safe picture comes out', async () => {
+    await click($('[data-testid="start-demo"]'));
+    await click($('[data-testid="warning-continue-safe"]'));
+    await waitFor(() => $('[data-testid="raw-readout"]').dataset.level === 'HAZARD', 15_000);
+    expect(Number($('[data-testid="proof-raw"]').textContent)).toBeGreaterThan(3);
+    expect(Number($('[data-testid="proof-guarded"]').textContent)).toBeLessThanOrEqual(3);
+    expect($('[data-testid="guard-state"]').textContent).not.toBe('hazard');
   });
 });

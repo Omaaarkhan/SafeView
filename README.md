@@ -4,7 +4,7 @@ Real-time, local-first photosensitivity detection and mitigation for streaming a
 
 **Live Studio:** [safeview-studio.vercel.app](https://safeview-studio.vercel.app) — real-time split-screen WebGL2 Guard and 60 fps offline MP4/WebM auditor in your browser (starts paused with a flashing-lights consent prompt; zero uploads).
 
-![SafeView Studio Live Guard damping an 8 Hz isoluminant red/cyan strobe from 8.0 flashes/s (HAZARD) to 0.0 flashes/s (SAFE)](docs/images/studio-live-guard.png)
+![SafeView Studio demo: the unprotected and guarded video drawn in ASCII characters, with brightness traces showing an 8 Hz strobe going in and a steady picture coming out](docs/images/studio-live-guard.png)
 
 *Static screenshot (no flashing): Live Split-Screen Guard damping an 8 Hz isoluminant red/cyan flash to `0.0 flashes/s (SAFE)` in real time via WebGL2 Smart Damp and a 400 ms lookahead buffer.*
 
@@ -40,13 +40,13 @@ SafeView pairs a zero-dependency **Rust → WebAssembly** ITU-R BT.1702-3 / WCAG
 
 ### Spatial Heatmap & Live Telemetry
 
-![SafeView Studio 48x27 spatial hazard heatmap and live telemetry traces](docs/images/studio-telemetry-heatmap.png)
+![SafeView Studio hazard map: the flashing corner of the picture printed as digits, measured at 8.0 flashes/s in and 0.0 out](docs/images/studio-telemetry-heatmap.png)
 
-*48×27 spatial hazard heatmap isolating a 30% localized strobe quadrant while live telemetry plots raw vs. damped linear luminance, planned damping envelope, and closed-loop flash rate.*
+*The 48×27 hazard grid isolating a strobe confined to 30% of the picture: flagged tiles print their intensity as digits, and the two traces below show eight seconds of measured brightness going in and coming out.*
 
 ### Offline File Auditor
 
-![SafeView Studio offline 60 fps MP4 auditor with violation windows and timeline](docs/images/studio-file-auditor.png)
+![SafeView Studio file check: a failed video with its unsafe stretch marked on the brightness and flash-rate timeline](docs/images/studio-file-auditor.png)
 
 *Local-only 60 fps file auditing with peak spatial heatmap inspection, clickable violation windows, Luminance & Risk timeline, and JSON / printable HTML report export.*
 
