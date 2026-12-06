@@ -8,7 +8,7 @@ type View = 'live' | 'file';
 const REPO_URL = 'https://github.com/Omaaarkhan/SafeView';
 
 export function App() {
-  const [view, setView] = useState<View>('live');
+  const [view, setView] = useState<View>('file');
   const [theme, toggleTheme] = useTheme();
 
   return (
@@ -16,11 +16,11 @@ export function App() {
       <header className="top">
         <span className="top__name">safeview</span>
         <nav className="group" aria-label="Sections">
-          <button type="button" id="tab-live" className="key" aria-pressed={view === 'live'} onClick={() => setView('live')}>
-            demo
-          </button>
           <button type="button" id="tab-audit" className="key" aria-pressed={view === 'file'} onClick={() => setView('file')}>
             check a video
+          </button>
+          <button type="button" id="tab-live" className="key" aria-pressed={view === 'live'} onClick={() => setView('live')}>
+            see the guard
           </button>
           <a className="key" href={REPO_URL} target="_blank" rel="noopener noreferrer">
             source
@@ -39,11 +39,11 @@ export function App() {
         </nav>
       </header>
 
+      <main id="panel-audit" className="view" hidden={view !== 'file'}>
+        <Auditor theme={theme} />
+      </main>
       <main id="panel-live" className="view" hidden={view !== 'live'}>
         <LiveGuard active={view === 'live'} theme={theme} />
-      </main>
-      <main id="panel-audit" className="view" hidden={view !== 'file'}>
-        <Auditor />
       </main>
     </div>
   );

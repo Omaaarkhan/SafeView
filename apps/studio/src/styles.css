@@ -283,6 +283,9 @@ output {
   display: grid;
   justify-items: start;
   gap: 24px;
+  /* Keeps the copy clear of the drawing behind it. */
+  padding: 0 24px 16px 0;
+  background: var(--bg);
 }
 
 .intro__line {
@@ -503,12 +506,6 @@ input[type='range']::-moz-range-thumb {
   inset: 8px;
   border: 1px dashed var(--fg);
   pointer-events: none;
-}
-
-.intro--audit {
-  position: static;
-  align-self: start;
-  padding: clamp(16px, 5vh, 64px) var(--pad) 0;
 }
 
 .audit__body {

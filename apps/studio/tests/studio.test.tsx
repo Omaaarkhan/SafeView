@@ -47,6 +47,11 @@ beforeEach(async () => {
   await waitFor(() => $('[data-testid="live-workspace"]').dataset.engine === 'ready');
 });
 
+/** The demo is the second tab; its tests start there. */
+async function openDemo(): Promise<void> {
+  await click($('#tab-live'));
+}
+
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
@@ -57,19 +62,21 @@ const playLabel = () => $('[data-testid="play-toggle"]').getAttribute('aria-labe
 const pressed = (testId: string) => $(`[data-testid="${testId}"]`).getAttribute('aria-pressed');
 
 describe('Studio shell', () => {
-  it('opens on the demo with the file checker mounted but hidden', () => {
-    expect($('#tab-live').getAttribute('aria-pressed')).toBe('true');
+  it('opens on the video check, with the demo behind the second tab', async () => {
+    expect($('#tab-audit').getAttribute('aria-pressed')).toBe('true');
+    expect($('#panel-audit').hidden).toBe(false);
+    expect($('#panel-live').hidden).toBe(true);
+    expect($('[data-testid="dropzone"]').textContent).toContain('Check a video');
+    const tabs = Array.from(container.querySelectorAll('nav button[id]')).map((b) => b.id);
+    expect(tabs).toEqual(['tab-audit', 'tab-live']);
+    await openDemo();
     expect($('#panel-live').hidden).toBe(false);
     expect($('#panel-audit').hidden).toBe(true);
-    expect($('[data-testid="auditor-workspace"]')).toBeTruthy();
     expect($('[data-testid="more"]').hidden).toBe(true);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('switches to the file checker with its privacy note and a disabled check button', async () => {
-    await click($('#tab-audit'));
-    expect($('#panel-audit').hidden).toBe(false);
-    expect($('#panel-live').hidden).toBe(true);
+  it('shows the privacy note and keeps the check button disabled until a video is chosen', async () => {
     expect($('[data-testid="privacy-note"]').textContent).toContain('never leaves this device');
     expect(($('[data-testid="start-scan"]') as HTMLButtonElement).disabled).toBe(true);
     expect(buttonIn('audit-fps', '60 fps').getAttribute('aria-pressed')).toBe('true');
@@ -80,7 +87,6 @@ describe('Studio shell', () => {
   });
 
   it('rejects files that are not video', async () => {
-    await click($('#tab-audit'));
     const input = $('[data-testid="file-input"]') as HTMLInputElement;
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
@@ -133,6 +139,8 @@ describe('Studio shell', () => {
 });
 
 describe('Demo', () => {
+  beforeEach(openDemo);
+
   it('starts paused and plays nothing until the flashing warning is answered', async () => {
     expect(playLabel()).toBe('Play');
     expect(container.querySelector('[data-testid="intro"]')).not.toBeNull();

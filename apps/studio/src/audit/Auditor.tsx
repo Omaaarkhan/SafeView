@@ -24,6 +24,8 @@ import {
 } from '../lib/audit';
 import { createCore } from '../lib/core';
 import { formatPercent, formatSeconds, hazardKindLabel } from '../lib/format';
+import { AsciiField } from '../live/AsciiField';
+import type { Theme } from '../components/useTheme';
 import { Timeline } from './Timeline';
 
 type Phase = 'empty' | 'ready' | 'scanning' | 'done' | 'error';
@@ -37,7 +39,7 @@ interface LoadedFile {
   url: string;
 }
 
-export function Auditor() {
+export function Auditor({ theme }: { theme: Theme }) {
   const [loaded, setLoaded] = useState<LoadedFile | null>(null);
   const [phase, setPhase] = useState<Phase>('empty');
   const [preset, setPreset] = useState<Preset>('standard');
@@ -58,6 +60,8 @@ export function Auditor() {
   const playheadRef = useRef<SVGLineElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const figureRef = useRef<HTMLCanvasElement>(null);
+  const fieldRef = useRef<AsciiField | null>(null);
   const seriesRef = useRef<AuditSeries>(new AuditSeries());
   const progressRef = useRef<AuditProgress | null>(null);
 
@@ -68,6 +72,24 @@ export function Auditor() {
       if (url) URL.revokeObjectURL(url);
     };
   }, [loaded]);
+
+  // The empty page draws a stretch of video brightness with one flashing burst flagged.
+  const empty = loaded === null;
+  useEffect(() => {
+    const canvas = figureRef.current;
+    if (!empty || !canvas) return;
+    const field = new AsciiField(canvas, 'flag');
+    field.setTheme(theme === 'light');
+    fieldRef.current = field;
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => field.resize()) : null;
+    observer?.observe(canvas);
+    void document.fonts?.ready.then(() => field.resize());
+    return () => {
+      observer?.disconnect();
+      field.dispose();
+      fieldRef.current = null;
+    };
+  }, [empty, theme]);
 
   const acceptFile = useCallback((file: File | null | undefined) => {
     if (!file) return;
@@ -274,18 +296,28 @@ export function Auditor() {
       />
 
       {!loaded ? (
-        <section className="intro intro--audit" data-testid="dropzone">
-          <h1 className="intro__line">
-            Check a video
-            <br />
-            for flashing.
-          </h1>
-          <button type="button" className="button button--solid" onClick={() => inputRef.current?.click()}>
-            Choose a video
-          </button>
-          <p className="intro__note" data-testid="privacy-note">
-            Or drop one anywhere. It never leaves this device.
-          </p>
+        <section
+          className="stage"
+          data-testid="dropzone"
+          onPointerMove={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (rect.width > 0) fieldRef.current?.setPointer((event.clientX - rect.left) / rect.width);
+          }}
+        >
+          <canvas ref={figureRef} className="stage__field" aria-hidden="true" />
+          <div className="intro">
+            <h1 className="intro__line">
+              Check a video
+              <br />
+              for flashing.
+            </h1>
+            <button type="button" className="button button--solid" onClick={() => inputRef.current?.click()}>
+              Choose a video
+            </button>
+            <p className="intro__note" data-testid="privacy-note">
+              Or drop one anywhere. It never leaves this device.
+            </p>
+          </div>
         </section>
       ) : (
         <div className="audit__body">
